@@ -43,6 +43,7 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 - **Motyw:** ciemny, „miękki nowoczesny desktop” (grafity/czernie, subtelne obramowania i kontrasty, bez sztucznych gradientów).
 - **Gęstość informacji:** niska. Spokojny układ, niewiele elementów na widoku, duże odstępy.
+- **Rozmiar okna:** domyślnie 1080 × 760 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Zachowaj przewijanie przy ręcznym zmniejszeniu okna.
 - **Własny pasek tytułu:** przyciski minimalizuj / maksymalizuj / zamknij, wskaźnik statusu (`idle`, `syncing`, `error`, `offline`, `rate_limited`), przycisk ustawień.
 - **Animacje:** płynne przejścia widoków i paneli, subtelna animacja synchronizacji, płynne pojawianie się toastów. Bez spowalniania interakcji.
 - **Lista repozytoriów:** przy dużej liczbie (setki) musi być wydajna: wyszukiwanie/filtr po nazwie, sortowanie (ostatnia aktywność, nazwa, priorytet), wirtualizacja lub paginacja listy.
@@ -73,6 +74,12 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 - **Priorytet** (`high` / `normal` / `low`), wyciszenie, filtry powiadomień, opcja `trackPullRequests`.
 - **Usuwanie:** z obserwowania; usunięcie plików z dysku tylko dla katalogów sklonowanych przez aplikację (`managedByApp`), z potwierdzeniem.
 
+## Języki aplikacji
+
+- Polski i angielski korzystają ze wspólnych katalogów Vue i Rust. Nowy język wymaga jednego pliku z kodem i nazwą własną, bez ręcznego utrzymywania listy.
+- Ustawienia oferują wybór jawny lub automatyczny według języka systemu. Brak obsługi języka systemu albo brak tłumaczenia oznacza fallback do angielskiego. Zmiana działa na żywo także w zasobniku i tooltipach.
+- Tłumacz kody przy wyświetlaniu, również w historii. Formatuj liczby, daty i formy mnogie w wybranym języku. Nie tłumacz nazwy RepoWarden ani danych zewnętrznych.
+
 ## 9. Etapy wdrożenia
 
 Po każdym etapie: wpis w `DEVLOG.md` i lokalny commit (zgodnie z `AGENTS.md`). Nie przechodź do następnego etapu bez ukończenia kryteriów bieżącego.
@@ -91,36 +98,42 @@ Po każdym etapie: wpis w `DEVLOG.md` i lokalny commit (zgodnie z `AGENTS.md`). 
 - Wykrywanie `git` (wersja) i weryfikacja połączenia z GitHubem (konto, limit API). Wskaźnik statusu na pasku tytułu.
 - **Kryteria ukończenia:** przycisk testu połączenia pokazuje konto i limit; brak `git` lub tokena jest komunikowany czytelnie; token nie występuje w żadnym pliku ani logu.
 
+### Etap 2.5: Wielojęzyczność (i18n)
+- Przenieś wszystkie teksty Etapów 1–2 do wspólnych katalogów dla Vue i Rust, także błędy, walidację, tooltipy, zasobnik i powiadomienia.
+- Dodaj wybór języka w Ustawieniach i zapis w konfiguracji. Formatuj daty, liczby i liczby mnogie według wybranego języka. Przechowuj kody i parametry, nie tłumaczenia.
+- **Kryteria ukończenia:** wszystkie teksty Etapów 1–2 działają po polsku i angielsku, w tym zasobnik i powiadomienia; język zmienia się bez restartu, a tryb automatyczny wybiera język systemu; tymczasowy trzeci język pojawia się na liście po dodaniu katalogu i co najwyżej jednej linii rejestracji, po czym zostaje usunięty; test spójności wykrywa celowy brak klucza i sprawdza nadmiarowe klucze oraz parametry; istnieje instrukcja dodawania języka.
+
 ### Etap 3: Dodawanie i edycja repozytoriów (klonowanie)
 - Formularz dodawania/edycji: URL lub `owner/repo`, wybór folderu (dialog), wybór gałęzi (lista z `ls-remote`: jedna / wiele / wszystkie), `updateMode`, `partialClone`, priorytet, filtry powiadomień. Tryb domyślny to `clone`; opcja `watch` tylko w sekcji „Zaawansowane”.
 - Walidacja ścieżki (pusty / istniejące repo z pasującym `origin` / inne repo / niepusty folder bez `.git`), klonowanie w tle z możliwością anulowania.
 - Lista repozytoriów (filtr, sortowanie, wydajna przy setkach pozycji), edycja, włączanie/wyłączanie, usuwanie.
-- **Kryteria ukończenia:** można dodać repozytoria z `repos.example.json` (klonowane na dysk, w tym jedno z wszystkimi gałęziami), lista działa płynnie, usuwanie nie kasuje cudzych katalogów, `watch` jest dostępny tylko w sekcji zaawansowanej i nie jest domyślny.
+- **Kryteria ukończenia:** można dodać repozytoria z `repos.example.json` (klonowane na dysk, w tym jedno z wszystkimi gałęziami), lista działa płynnie, usuwanie nie kasuje cudzych katalogów, `watch` jest dostępny tylko w sekcji zaawansowanej i nie jest domyślny; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 4a: Silnik git: aktualizacja lokalna, stan i baseline
 - Cykl dla trybu `clone`: wykrywanie zmian przez `git ls-remote --heads`, pobieranie przez `git fetch`, aktualizacja lokalna wg `updateMode` (`ff-safe` / `fetch-only`), obsługa jednej / wielu / wszystkich gałęzi.
 - Wyliczanie zdarzeń: nowe commity, force-push, nowa/usunięta gałąź.
 - `state.json`, baseline przy pierwszej synchronizacji, mapowanie błędów gita na czytelne kody.
 - Komenda `sync_now`; wyniki widoczne w logu (jeszcze bez powiadomień).
-- **Kryteria ukończenia:** po zewnętrznym pushu `sync_now` pobiera zmiany i (w `ff-safe`) bezpiecznie przesuwa lokalne gałęzie; force-push jest odróżniony; repozytorium z lokalnymi zmianami lub trwającym merge/rebase nie zostaje naruszone; w trybie „wszystkie gałęzie” pobierane są wszystkie `origin/*` bez tworzenia lokalnych gałęzi; pierwsza synchronizacja nie generuje zdarzeń.
+- **Kryteria ukończenia:** po zewnętrznym pushu `sync_now` pobiera zmiany i (w `ff-safe`) bezpiecznie przesuwa lokalne gałęzie; force-push jest odróżniony; repozytorium z lokalnymi zmianami lub trwającym merge/rebase nie zostaje naruszone; w trybie „wszystkie gałęzie” pobierane są wszystkie `origin/*` bez tworzenia lokalnych gałęzi; pierwsza synchronizacja nie generuje zdarzeń; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 4b: Pull Requesty, API i harmonogram
 - Śledzenie PR przez REST z ETag i paginacją; wykrywanie przejść statusów (bez szumu od komentarzy).
 - Obsługa limitów API (nagłówki, `retry-after`, limity wtórne), status `rate_limited`.
 - Harmonogram: tick, priorytety, jitter, limit równoległości, backoff przy błędach, wykrywanie braku sieci (`offline`).
 - Opcjonalny tryb `watch`: wykrywanie zmian bez lokalnej kopii, szczegóły przez `compare` API.
-- **Kryteria ukończenia:** 100 repozytoriów testowych nie przekracza limitów; odpowiedzi 304 nie generują zdarzeń; po utracie sieci aplikacja przechodzi w `offline` i wznawia pracę sama; repozytorium w trybie `watch` działa bez tworzenia czegokolwiek na dysku.
+- **Kryteria ukończenia:** 100 repozytoriów testowych nie przekracza limitów; odpowiedzi 304 nie generują zdarzeń; po utracie sieci aplikacja przechodzi w `offline` i wznawia pracę sama; repozytorium w trybie `watch` działa bez tworzenia czegokolwiek na dysku; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 4c: Zdarzenia, powiadomienia i widok szczegółów
 - `EventBatcher` (powiadomienia zbiorcze), in-app toast i powiadomienia systemowe, filtry per repozytorium i wyciszanie.
 - Trwały log zdarzeń (`events.json`).
 - Widok szczegółów repozytorium: ostatnie commity, lista PR (`open`, `draft`, `merged`, `closed`), log zdarzeń.
-- **Kryteria ukończenia:** 20 zmian w jednym cyklu daje jedno powiadomienie; wyciszone repozytorium nie powiadamia, ale loguje; widok szczegółów pokazuje poprawne dane.
+- **Kryteria ukończenia:** 20 zmian w jednym cyklu daje jedno powiadomienie; wyciszone repozytorium nie powiadamia, ale loguje; widok szczegółów pokazuje poprawne dane; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 5: Szlify, animacje, odporność
 - Animacje i mikrointerakcje, weryfikacja odstępów i niskiej gęstości informacji.
 - Obsługa błędów sieci, uprawnień, usuniętych/przeniesionych repozytoriów i limitów API z czytelnymi komunikatami.
 - Przegląd bezpieczeństwa (tokeny w logach, walidacja wejścia, usuwanie plików).
+- **Kryteria ukończenia:** weryfikacja wyglądu oraz obsługi błędów i bezpieczeństwa; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 6 (opcjonalny, tylko po wyraźnym poleceniu użytkownika)
 - Śledzenie nowych wydań (releases) i tagów.

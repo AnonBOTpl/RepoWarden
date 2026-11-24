@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
+import { errorMessage, t, type Message } from '../i18n'
 
 type CloseAction = 'tray' | 'exit'
 
@@ -8,25 +9,25 @@ const emit = defineEmits<{ remembered: [action: CloseAction] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 const remember = ref(false)
 const busy = ref(false)
-const error = ref('')
+const error = ref<Message | null>(null)
 
 function open() {
   if (!dialog.value || dialog.value.open) return
   remember.value = false
-  error.value = ''
+  error.value = null
   dialog.value.showModal()
 }
 
 async function choose(action: CloseAction) {
   if (busy.value) return
   busy.value = true
-  error.value = ''
+  error.value = null
   try {
     await invoke('handle_close_action', { action, remember: remember.value })
     if (remember.value) emit('remembered', action)
     dialog.value?.close()
   } catch (reason) {
-    error.value = typeof reason === 'string' ? reason : 'Nie udało się zamknąć okna.'
+    error.value = errorMessage(reason, 'error.window_close')
   } finally {
     busy.value = false
   }
@@ -43,17 +44,17 @@ defineExpose({ open })
     aria-describedby="close-description"
     @cancel="busy && $event.preventDefault()"
   >
-    <h2 id="close-title">Zamknąć RepoWarden?</h2>
-    <p id="close-description">Możesz ukryć okno i zostawić aplikację w zasobniku albo całkowicie ją zamknąć.</p>
+    <h2 id="close-title">{{ t('close.title') }}</h2>
+    <p id="close-description">{{ t('close.description') }}</p>
     <label class="remember">
       <input v-model="remember" type="checkbox" :disabled="busy" />
-      Zapamiętaj mój wybór
+      {{ t('close.remember') }}
     </label>
-    <p v-if="error" class="dialog-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="dialog-error" role="alert">{{ t(error) }}</p>
     <div class="dialog-actions">
-      <button type="button" class="text-button" autofocus :disabled="busy" @click="dialog?.close()">Anuluj</button>
-      <button type="button" class="secondary-button" :disabled="busy" @click="choose('exit')">Zamknij całkowicie</button>
-      <button type="button" class="primary-button" :disabled="busy" @click="choose('tray')">Zminimalizuj do tray</button>
+      <button type="button" class="text-button" autofocus :disabled="busy" @click="dialog?.close()">{{ t('common.cancel') }}</button>
+      <button type="button" class="secondary-button" :disabled="busy" @click="choose('exit')">{{ t('close.exit') }}</button>
+      <button type="button" class="primary-button" :disabled="busy" @click="choose('tray')">{{ t('close.tray') }}</button>
     </div>
   </dialog>
 </template>

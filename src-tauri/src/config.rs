@@ -1,3 +1,4 @@
+use crate::i18n::{Message, AUTO};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -7,9 +8,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+fn default_language() -> String {
+    AUTO.to_owned()
+}
+
 const SCHEMA_VERSION: u64 = 1;
-const SAVE_ERROR: &str =
-    "Nie udało się zapisać konfiguracji. Sprawdź uprawnienia i wolne miejsce na dysku.";
+const SAVE_ERROR: &str = "error.config_save";
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -120,6 +124,8 @@ struct RepoConfig {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppConfig {
     schema_version: u64,
+    #[serde(default = "default_language")]
+    pub language: String,
     pub close_behavior: CloseBehavior,
     auth_mode: AuthMode,
     pub autostart: bool,
@@ -135,6 +141,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
+            language: default_language(),
             close_behavior: CloseBehavior::Ask,
             auth_mode: AuthMode::Auto,
             autostart: false,
@@ -155,12 +162,12 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), Message> {
         if self.schema_version != SCHEMA_VERSION {
-            return Err("Nieobsługiwana wersja konfiguracji.");
+            return Err("error.config_schema".into());
         }
         if !(1..=6).contains(&self.max_concurrency) {
-            return Err("Limit równoległości musi wynosić od 1 do 6.");
+            return Err("error.config_concurrency".into());
         }
         if [
             self.intervals.high,
@@ -170,7 +177,7 @@ impl AppConfig {
         .iter()
         .any(|&seconds| seconds < 60)
         {
-            return Err("Interwały muszą wynosić co najmniej 60 sekund.");
+            return Err("error.config_intervals".into());
         }
         for repo in &self.repositories {
             let valid_name = |name: &str| {
@@ -190,12 +197,12 @@ impl AppConfig {
                         .url
                         .eq_ignore_ascii_case(&format!("git@github.com:{slug}.git")))
             {
-                return Err("Konfiguracja zawiera nieprawidłowy adres repozytorium GitHub.");
+                return Err("error.config_repo_url".into());
             }
             match (repo.mode, &repo.local_path) {
                 (RepoMode::Clone, Some(path)) if !path.as_os_str().is_empty() => {}
                 (RepoMode::Watch, None) if !repo.managed_by_app => {}
-                _ => return Err("Ścieżka lokalna nie pasuje do trybu repozytorium."),
+                _ => return Err("error.config_repo_path".into()),
             }
         }
         Ok(())
@@ -205,7 +212,7 @@ impl AppConfig {
 pub struct ConfigStore {
     path: PathBuf,
     config: Mutex<AppConfig>,
-    warning: Option<String>,
+    warning: Option<Message>,
     writable: bool,
 }
 
@@ -221,12 +228,16 @@ impl ConfigStore {
         }
     }
 
-    pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+    pub fn warning(&self) -> Option<&Message> {
+        self.warning.as_ref()
     }
 
     pub fn get(&self) -> AppConfig {
         self.config.lock().unwrap().clone()
+    }
+
+    pub fn language(&self) -> String {
+        self.config.lock().unwrap().language.clone()
     }
 
     pub fn auth_mode(&self) -> AuthMode {
@@ -237,12 +248,9 @@ impl ConfigStore {
         self.config.lock().unwrap().close_behavior
     }
 
-    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<(), String> {
+    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<(), Message> {
         if !self.writable {
-            return Err(
-                "Zapis konfiguracji jest zablokowany. Sprawdź ostrzeżenie w oknie aplikacji."
-                    .into(),
-            );
+            return Err("error.config_blocked".into());
         }
         let mut current = self.config.lock().unwrap();
         let mut next = current.clone();
@@ -254,10 +262,9 @@ impl ConfigStore {
     }
 }
 
-fn load(path: &Path) -> (AppConfig, Option<String>, bool) {
-    let blocked = |message: &str| (AppConfig::default(), Some(message.into()), false);
-    let unreadable =
-        "Nie można odczytać config.json. Użyto wartości domyślnych i zablokowano zapis.";
+fn load(path: &Path) -> (AppConfig, Option<Message>, bool) {
+    let blocked = |message: &'static str| (AppConfig::default(), Some(message.into()), false);
+    let unreadable = "error.config_unreadable";
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -272,7 +279,7 @@ fn load(path: &Path) -> (AppConfig, Option<String>, bool) {
                 .as_u64()
                 .is_some_and(|version| version != SCHEMA_VERSION)
             {
-                return blocked("Nieobsługiwana wersja config.json. Użyto wartości domyślnych i nie zmieniono pliku.");
+                return blocked("error.config_unsupported");
             }
             if let Ok(config) = serde_json::from_value::<AppConfig>(document) {
                 if config.validate().is_ok() {
@@ -290,8 +297,12 @@ fn load(path: &Path) -> (AppConfig, Option<String>, bool) {
         .as_nanos();
     let backup = format!("config.json.corrupt-{timestamp}");
     match fs::rename(path, path.with_file_name(&backup)) {
-        Ok(()) => (AppConfig::default(), Some(format!("Uszkodzona konfiguracja została zachowana jako {backup}. Wczytano wartości domyślne.")), true),
-        Err(_) => blocked("Konfiguracja jest uszkodzona. Nie udało się zachować kopii, więc zapis jest zablokowany."),
+        Ok(()) => (
+            AppConfig::default(),
+            Some(Message::with("error.config_recovered", "backup", backup)),
+            true,
+        ),
+        Err(_) => blocked("error.config_backup"),
     }
 }
 
@@ -335,6 +346,24 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_defaults_to_auto_and_saves_language_without_migration() {
+        let directory = sandbox();
+        let path = directory.path().join("config.json");
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("language");
+        fs::write(&path, legacy.to_string()).unwrap();
+        let store = ConfigStore::open(directory.path().into());
+        assert!(store.warning().is_none());
+        assert_eq!(store.get().language, AUTO);
+        store
+            .update(|config| config.language = "pl".into())
+            .unwrap();
+        let saved = ConfigStore::open(directory.path().into()).get();
+        assert_eq!(saved.language, "pl");
+        assert_eq!(saved.schema_version, 1);
+    }
+
+    #[test]
     fn sample_config_preserves_repo_fields() {
         let directory = sandbox();
         let path = directory.path().join("config.json");
@@ -359,7 +388,10 @@ mod tests {
             fs::write(&path, damages).unwrap();
             let store = ConfigStore::open(directory.path().into());
             assert_eq!(store.close_behavior(), CloseBehavior::Ask);
-            assert!(store.warning().unwrap().contains("config.json.corrupt-"));
+            assert!(store.warning().unwrap().params["backup"]
+                .as_str()
+                .unwrap()
+                .starts_with("config.json.corrupt-"));
             assert!(!path.exists());
             let backup = fs::read_dir(directory.path())
                 .unwrap()

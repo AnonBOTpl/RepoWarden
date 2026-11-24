@@ -2,28 +2,32 @@
 
 mod auth;
 mod config;
+mod i18n;
 
 use auth::{check_git_available, clear_manual_token, set_manual_token, verify_github_connection};
 use auto_launch::{AutoLaunch, WindowsEnableMode};
 use config::{AppConfig, CloseAction, CloseBehavior, ConfigStore};
+use i18n::{effective, render, Message, AUTO};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
 
 const MAIN: &str = "main";
 const CLOSE_REQUESTED: &str = "app://close-requested";
-const HIDE_ERROR: &str = "Nie udało się ukryć okna w zasobniku.";
+const HIDE_ERROR: &str = "error.window_hide";
 
 #[derive(Clone, serde::Serialize)]
 struct Warning<'a> {
     level: &'static str,
-    message: &'a str,
+    #[serde(flatten)]
+    message: &'a Message,
 }
 
-fn warn(app: &AppHandle, message: &str) {
+fn warn(app: &AppHandle, message: &Message) {
     let _ = app.emit(
         "app://log-entry",
         Warning {
@@ -41,8 +45,8 @@ fn get_config(app: AppHandle, store: State<'_, ConfigStore>) -> AppConfig {
     store.get()
 }
 
-fn autostart_writer(app: &AppHandle) -> Result<AutoLaunch, &'static str> {
-    let error = "Nie udało się przygotować autostartu Windows.";
+fn autostart_writer(app: &AppHandle) -> Result<AutoLaunch, Message> {
+    let error = "error.autostart_prepare";
     let exe = std::env::current_exe().map_err(|_| error)?;
     let path = exe.to_str().ok_or(error)?;
     // Wtyczka nie cytuje ścieżki EXE. Wpis Run musi być bezpieczny również w Program Files.
@@ -54,42 +58,42 @@ fn autostart_writer(app: &AppHandle) -> Result<AutoLaunch, &'static str> {
     ))
 }
 
-fn apply_autostart(writer: &AutoLaunch, enabled: bool) -> Result<(), &'static str> {
+fn apply_autostart(writer: &AutoLaunch, enabled: bool) -> Result<(), Message> {
     let result = if enabled {
         writer.enable()
     } else {
         writer.disable()
     };
-    result.map_err(|_| "Nie udało się zmienić autostartu Windows.")
+    result.map_err(|_| "error.autostart_write".into())
 }
 
 #[tauri::command]
 fn save_config(
     app: AppHandle,
     store: State<'_, ConfigStore>,
-    config: AppConfig,
-) -> Result<(), String> {
+    mut config: AppConfig,
+) -> Result<(), Message> {
     config.validate()?;
-    if store.get().autostart == config.autostart {
-        return store.update(|current| *current = config);
+    let autostart = config.autostart;
+    let save = || {
+        store.update(|current| {
+            config.language.clone_from(&current.language);
+            *current = config;
+        })
+    };
+    if store.get().autostart == autostart {
+        return save();
     }
     let previous = app
         .autolaunch()
         .is_enabled()
-        .map_err(|_| "Nie udało się odczytać stanu autostartu Windows.")?;
+        .map_err(|_| "error.autostart_read")?;
     let writer = autostart_writer(&app)?;
-    let outcome = apply_autostart(&writer, config.autostart)
-        .map_err(String::from)
-        .and_then(|()| store.update(|current| *current = config));
-    if let Err(error) = outcome {
-        if apply_autostart(&writer, previous).is_err() {
-            return Err(format!(
-                "{error} Nie udało się przywrócić poprzedniego stanu autostartu Windows."
-            ));
-        }
-        return Err(error);
+    let outcome = apply_autostart(&writer, autostart).and_then(|()| save());
+    if outcome.is_err() && apply_autostart(&writer, previous).is_err() {
+        return Err("error.autostart_rollback".into());
     }
-    Ok(())
+    outcome
 }
 
 #[tauri::command]
@@ -98,7 +102,7 @@ fn handle_close_action(
     store: State<'_, ConfigStore>,
     action: CloseAction,
     remember: bool,
-) -> Result<(), String> {
+) -> Result<(), Message> {
     if remember {
         store.update(|config| config.close_behavior = action.into())?;
     }
@@ -107,7 +111,7 @@ fn handle_close_action(
             .get_webview_window(MAIN)
             .ok_or(HIDE_ERROR)?
             .hide()
-            .map_err(|_| HIDE_ERROR.to_owned()),
+            .map_err(|_| HIDE_ERROR.into()),
         CloseAction::Exit => {
             app.exit(0);
             Ok(())
@@ -123,14 +127,88 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Otwórz RepoWarden", true, None::<&str>)?;
-    let sync = MenuItem::with_id(app, "sync", "Synchronizuj teraz", false, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "Zakończ", true, None::<&str>)?;
+struct TrayLabels {
+    open: MenuItem<tauri::Wry>,
+    sync: MenuItem<tauri::Wry>,
+    exit: MenuItem<tauri::Wry>,
+}
+
+impl TrayLabels {
+    fn translate(&self, locale: &str) -> tauri::Result<()> {
+        self.open.set_text(render(locale, &"tray.open".into()))?;
+        self.sync.set_text(render(locale, &"tray.sync".into()))?;
+        self.exit.set_text(render(locale, &"tray.exit".into()))
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Language {
+    preference: String,
+    locale: &'static str,
+}
+
+#[tauri::command]
+fn get_language(store: State<'_, ConfigStore>) -> Language {
+    let preference = store.language();
+    let locale = effective(&preference);
+    Language {
+        preference: if preference == AUTO {
+            preference
+        } else {
+            locale.to_owned()
+        },
+        locale,
+    }
+}
+
+#[tauri::command]
+fn set_language(
+    store: State<'_, ConfigStore>,
+    tray: State<'_, TrayLabels>,
+    preference: String,
+) -> Result<Language, Message> {
+    if preference != AUTO && !i18n::supported(&preference) {
+        return Err("error.language_unsupported".into());
+    }
+    let previous = get_language(store.clone());
+    let locale = effective(&preference);
+    let update = tray
+        .translate(locale)
+        .map_err(|_| Message::from("error.language_save"))
+        .and_then(|()| store.update(|config| config.language.clone_from(&preference)));
+    if let Err(error) = update {
+        let _ = tray.translate(previous.locale);
+        return Err(error);
+    }
+    Ok(Language { preference, locale })
+}
+
+fn create_tray(app: &AppHandle, locale: &str) -> tauri::Result<()> {
+    let open = MenuItem::with_id(
+        app,
+        "open",
+        render(locale, &"tray.open".into()),
+        true,
+        None::<&str>,
+    )?;
+    let sync = MenuItem::with_id(
+        app,
+        "sync",
+        render(locale, &"tray.sync".into()),
+        false,
+        None::<&str>,
+    )?;
+    let exit = MenuItem::with_id(
+        app,
+        "exit",
+        render(locale, &"tray.exit".into()),
+        true,
+        None::<&str>,
+    )?;
     let menu = Menu::with_items(app, &[&open, &sync, &exit])?;
     let icon = app
         .default_window_icon()
-        .ok_or(tauri::Error::AssetNotFound("Ikona RepoWarden".into()))?;
+        .ok_or(tauri::Error::AssetNotFound("RepoWarden".into()))?;
 
     TrayIconBuilder::with_id("repowarden")
         .icon(icon.clone())
@@ -153,6 +231,7 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    app.manage(TrayLabels { open, sync, exit });
     Ok(())
 }
 
@@ -165,8 +244,18 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .setup(|app| {
-            app.manage(ConfigStore::open(app.path().app_config_dir()?));
-            create_tray(app.handle())?;
+            let config = ConfigStore::open(app.path().app_config_dir()?);
+            let locale = effective(&config.language());
+            create_tray(app.handle(), locale)?;
+            if let Some(warning) = config.warning() {
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title(render(locale, &"notification.configuration".into()))
+                    .body(render(locale, warning))
+                    .show();
+            }
+            app.manage(config);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -182,7 +271,7 @@ fn main() {
                     }
                     CloseBehavior::Tray => {
                         if window.hide().is_err() {
-                            warn(app, HIDE_ERROR);
+                            warn(app, &HIDE_ERROR.into());
                         }
                     }
                     CloseBehavior::Exit => app.exit(0),
@@ -192,6 +281,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            get_language,
+            set_language,
             check_git_available,
             verify_github_connection,
             set_manual_token,
@@ -199,5 +290,5 @@ fn main() {
             handle_close_action
         ])
         .run(tauri::generate_context!())
-        .expect("Nie udało się uruchomić RepoWarden");
+        .expect("Could not start the Tauri runtime");
 }

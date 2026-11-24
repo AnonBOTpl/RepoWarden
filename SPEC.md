@@ -121,7 +121,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 - Środowisko: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `LC_ALL=C`. Timeouty: `ls-remote` 60 s, `fetch` 300 s, `clone` 30 min (z możliwością anulowania). Po timeoucie zabij proces.
 - Walidacja wejścia: `owner`/`repo` pasują do `^[A-Za-z0-9._-]+$`; URL musi być `https://github.com/owner/repo(.git)` (lub `git@github.com:owner/repo.git`); żaden argument nie zaczyna się od `-`; przed ścieżkami i URL-ami używaj `--`.
 - Zawsze `--no-recurse-submodules`. Nigdy nie uruchamiaj niczego z zawartości repozytorium.
-- Mapowanie błędów gita na kody: `auth_required`, `not_found`, `network`, `timeout`, `dubious_ownership` (błąd `safe.directory`), `git_missing`, `other`. W UI czytelny komunikat po polsku, w logu przycięty i zredagowany stderr.
+- Mapowanie błędów gita na kody: `auth_required`, `not_found`, `network`, `timeout`, `dubious_ownership` (błąd `safe.directory`), `git_missing`, `other`. W UI komunikat w wybranym języku, w logu kod i parametry oraz przycięty i zredagowany stderr w oryginalnym języku.
 
 ### 5.2. Dodawanie repozytorium (domyślnie `mode: "clone"`)
 `NewRepoInput.mode` domyślnie `"clone"`; `localPath` jest wymagany. `validate_local_path(path, url)` zwraca stan: `missing`, `empty`, `matching_repo`, `other_repo`, `non_empty_no_git`.
@@ -200,6 +200,7 @@ Przy przekierowaniu (zmiana nazwy) dopisz ostrzeżenie do logu z nową nazwą. N
 ```json
 {
   "schemaVersion": 1,
+  "language": "auto",
   "closeBehavior": "ask",
   "authMode": "auto",
   "autostart": false,
@@ -270,19 +271,20 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 ## 8. Komendy Tauri (`invoke`) i zdarzenia (`listen`)
 
 ### 8.1. Komendy
-- `get_config() -> AppConfig`, `save_config(config) -> Result<(), String>` (aktualizuje scheduler).
+- `get_config() -> AppConfig`, `save_config(config) -> Result<(), Message>` (aktualizuje scheduler; nie zmienia preferencji języka).
 - `check_git_available() -> { available: bool, version: Option<String> }`.
-- `verify_github_connection() -> AuthStatus` — `{ connected, source: "gh_cli" | "manual" | "none", username, rateLimitRemaining, rateLimitReset, error }`.
-- `set_manual_token(token: String) -> Result<(), String>`, `clear_manual_token() -> Result<(), String>`.
-- `fetch_remote_branches(repoUrl: String) -> Result<Vec<String>, String>` — przez `git ls-remote --heads`.
+- `verify_github_connection() -> Result<AuthStatus, Message>` — `{ connected, source: "gh_cli" | "manual" | "none", username, rateLimitRemaining, rateLimitReset, error }`.
+- `set_manual_token(token: String) -> Result<(), Message>`, `clear_manual_token() -> Result<(), Message>`.
+- `fetch_remote_branches(repoUrl: String) -> Result<Vec<String>, Message>` — przez `git ls-remote --heads`.
 - `validate_local_path(path: String, url: String) -> PathCheck` (sekcja 5.2).
-- `add_repository(input: NewRepoInput) -> Result<RepoConfig, String>` — domyślnie klonowanie/podpięcie (`mode: "clone"`), długie, w tle, postęp przez `app://log-entry`; `cancel_clone(repoId)`.
-- `update_repository(repoId, patch) -> Result<RepoConfig, String>`.
-- `remove_repository(repoId, deleteFiles: bool) -> Result<(), String>`.
-- `sync_now(repoId: Option<String>) -> Result<(), String>`.
-- `get_repo_details(repoId) -> Result<RepoDetails, String>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
+- `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — domyślnie klonowanie/podpięcie (`mode: "clone"`), długie, w tle, postęp przez `app://log-entry`; `cancel_clone(repoId)`.
+- `update_repository(repoId, patch) -> Result<RepoConfig, Message>`.
+- `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.
+- `sync_now(repoId: Option<String>) -> Result<(), Message>`.
+- `get_repo_details(repoId) -> Result<RepoDetails, Message>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
 - `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>`.
-- `handle_close_action(action: "tray" | "exit", remember: bool) -> Result<(), String>`.
+- `handle_close_action(action: "tray" | "exit", remember: bool) -> Result<(), Message>`.
+- `get_language() -> Language`, `set_language(preference: String) -> Result<Language, Message>` (patrz §10).
 
 ### 8.2. Zdarzenia (`app.emit`)
 - `app://close-requested` — modal zamykania.
@@ -302,3 +304,13 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - Timeouty i zabijanie zawieszonych procesów `git`; brak interaktywnych promptów.
 - Aktualizacja lokalna nigdy nie narusza pracy użytkownika (sekcja 5.4).
 - Pierwsza synchronizacja repozytorium nie generuje powiadomień.
+
+## 10. Wielojęzyczność (i18n)
+
+- `config.json.language` to `"auto"` lub kod języka z katalogu. Domyślnie `"auto"`; brak pola w starym pliku oznacza `"auto"`. `schemaVersion` pozostaje `1`. Nieobsługiwany zapisany kod nie unieważnia pliku; aplikacja wyświetla angielski.
+- Vue importuje `locales/*.json` przez Vite. Skrypt budowania Rust osadza te same pliki w pliku wykonywalnym. Brak ręcznej rejestracji. Każdy katalog zawiera `code`, `name` (nazwę własną języka) oraz płaską mapę `messages`. Vue używa reaktywnego `t()` i `Intl` zamiast osobnej składni `vue-i18n`, aby Vue i Rust czytały te same szablony.
+- Wiadomość ma tekst z parametrami `{name}` albo mapę kategorii CLDR (`one`, `few`, `many`, `other` itd.). `{count}` dostarcza liczbę do odmiany. Vue używa `Intl` do odmiany, liczb i dat. Rust używa ICU4X (dane CLDR) do odmiany i formatowania liczb w powiadomieniach.
+- Windows ustala podstawowy język interfejsu użytkownika; dopasuj pełny kod, następnie mniej szczegółowy kod (np. `pl-PL` do `pl`). W braku dopasowania użyj `en`. `get_language()` zwraca `{ preference, locale }`. `set_language(preference)` zapisuje osobno tę preferencję, aktualizuje zasobnik i zwraca faktyczny język bez restartu.
+- Niekompletne tłumaczenie w czasie działania korzysta z angielskiego, z regułami mnogimi języka tekstu. Nieznany kod daje ogólny komunikat zamiast klucza lub pustego tekstu. `npm run test:i18n` sprawdza kompletność katalogów, formy i parametry względem `pl.json`.
+- Błędy domenowe komend mają kształt `Message`: `{ code, params? }`. `AuthStatus.error` jest listą `Message` (może być pusta). Ostrzeżenia `app://log-entry` zawierają `level` oraz pola `Message`. Tekst formatuje odbiorca przy wyświetlaniu. `config.json`, `state.json` i `events.json` przechowują dane, kody i parametry, nie tłumaczenia. `lastError`, jeśli nie jest `null`, zawiera kod, opcjonalne parametry i opcjonalny `stderr`. Stderr Git zachowuje oryginalny język po redakcji sekretów i przycięciu.
+- W Etapie 2.5 systemowe powiadomienie może ostrzec o problemie z odczytem konfiguracji. Powiadomienia o zmianach repozytoriów i trwała historia pozostają w Etapie 4c.

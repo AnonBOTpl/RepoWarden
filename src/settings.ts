@@ -1,8 +1,11 @@
+import type { Message } from './i18n'
+
 export type GlobalStatus = 'idle' | 'syncing' | 'error' | 'offline' | 'rate_limited'
 export type AuthMode = 'auto' | 'manual'
 
 export interface AppConfig {
   schemaVersion: number
+  language: string
   intervals: { high: number; normal: number; low: number }
   maxConcurrency: number
   closeBehavior: 'ask' | 'tray' | 'exit'
@@ -21,5 +24,5 @@ export interface AuthStatus {
   username: string | null
   rateLimitRemaining: number | null
   rateLimitReset: number | null
-  error: string | null
+  error: Message[]
 }

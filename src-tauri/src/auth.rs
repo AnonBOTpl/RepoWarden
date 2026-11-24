@@ -1,4 +1,5 @@
 use crate::config::{AuthMode, ConfigStore};
+use crate::i18n::Message;
 use keyring::Entry;
 use reqwest::{header, Client, Method, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -7,15 +8,14 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::{process::Command, time::timeout};
 use zeroize::Zeroizing;
 
-const NO_TOKEN: &str = "Brak tokena GitHub.";
-const NO_GH: &str = "Nie znaleziono gh. Dodaj ręczny token lub zainstaluj i zaloguj gh.";
-const GH_NOT_AUTHENTICATED: &str =
-    "Nie udało się pobrać tokena z gh. Sprawdź logowanie w gh lub dodaj ręczny token.";
-const VAULT_ERROR: &str = "Nie udało się uzyskać dostępu do Menedżera poświadczeń Windows.";
-const INVALID_TOKEN: &str = "GitHub odrzucił token. Sprawdź, czy jest poprawny i nie wygasł.";
-const API_ERROR: &str = "Nie udało się zweryfikować połączenia z API GitHub.";
-const NETWORK_ERROR: &str = "Brak połączenia z API GitHub. Sprawdź sieć i spróbuj ponownie.";
-const RATE_LIMIT: &str = "GitHub ograniczył liczbę zapytań. Spróbuj po odnowieniu limitu.";
+const NO_TOKEN: &str = "error.no_token";
+const NO_GH: &str = "error.no_gh";
+const GH_NOT_AUTHENTICATED: &str = "error.gh_not_authenticated";
+const VAULT_ERROR: &str = "error.vault";
+const INVALID_TOKEN: &str = "error.invalid_token";
+const API_ERROR: &str = "error.api";
+const NETWORK_ERROR: &str = "error.network";
+const RATE_LIMIT: &str = "error.rate_limit";
 
 type Secret = Zeroizing<String>;
 
@@ -38,14 +38,14 @@ enum GlobalStatus {
 
 #[derive(Debug)]
 struct ApiError {
-    message: &'static str,
+    code: &'static str,
     status: GlobalStatus,
 }
 
 impl ApiError {
-    fn general(message: &'static str) -> Self {
+    fn general(code: &'static str) -> Self {
         Self {
-            message,
+            code,
             status: GlobalStatus::Error,
         }
     }
@@ -59,7 +59,7 @@ pub struct AuthStatus {
     username: Option<String>,
     rate_limit_remaining: Option<u64>,
     rate_limit_reset: Option<u64>,
-    error: Option<String>,
+    error: Vec<Message>,
 }
 
 impl AuthStatus {
@@ -70,7 +70,7 @@ impl AuthStatus {
             username: None,
             rate_limit_remaining: None,
             rate_limit_reset: None,
-            error: None,
+            error: Vec::new(),
         }
     }
 }
@@ -183,7 +183,7 @@ async fn resolve_token(
     mode: AuthMode,
 ) -> Result<(Source, Option<Secret>, Option<&'static str>), &'static str> {
     let hint = match mode {
-        AuthMode::Manual => "Tryb ręczny: dodaj token GitHub.",
+        AuthMode::Manual => "error.manual_token_required",
         AuthMode::Auto => match gh_token().await {
             Ok(token) => return Ok((Source::GhCli, Some(token), None)),
             Err(hint) => hint,
@@ -250,7 +250,7 @@ impl GitHub {
             request = request.header(header::AUTHORIZATION, authorization);
         }
         let response = request.send().await.map_err(|_| ApiError {
-            message: NETWORK_ERROR,
+            code: NETWORK_ERROR,
             status: GlobalStatus::Offline,
         })?;
         match response.status() {
@@ -259,7 +259,7 @@ impl GitHub {
             }
             status if rate_limited(status, response.headers()) => {
                 return Err(ApiError {
-                    message: RATE_LIMIT,
+                    code: RATE_LIMIT,
                     status: GlobalStatus::RateLimited,
                 });
             }
@@ -303,6 +303,7 @@ impl GitHub {
         hint: Option<&'static str>,
     ) -> (AuthStatus, GlobalStatus) {
         let mut result = AuthStatus::new(source);
+        result.error.extend(hint.map(Message::from));
         let outcome = async {
             if let Some(token) = token {
                 result.username = Some(self.account(token).await?);
@@ -312,7 +313,6 @@ impl GitHub {
             let rate = limits.rate;
             result.rate_limit_remaining = Some(rate.remaining);
             result.rate_limit_reset = Some(rate.reset);
-            result.error = hint.map(str::to_owned);
             Ok::<_, ApiError>(
                 if token.is_some()
                     && (rate.remaining < 50 || rate.remaining.saturating_mul(20) < rate.limit)
@@ -327,10 +327,7 @@ impl GitHub {
         match outcome {
             Ok(status) => (result, status),
             Err(error) => {
-                result.error = Some(match hint {
-                    Some(hint) => format!("{hint} {}", error.message),
-                    None => error.message.to_owned(),
-                });
+                result.error.push(error.code.into());
                 (result, error.status)
             }
         }
@@ -369,7 +366,7 @@ fn rate_limited(status: StatusCode, headers: &header::HeaderMap) -> bool {
 pub async fn verify_github_connection(
     app: AppHandle,
     store: State<'_, ConfigStore>,
-) -> Result<AuthStatus, String> {
+) -> Result<AuthStatus, Message> {
     let mode = store.auth_mode();
     let (result, status) = match resolve_token(mode).await {
         Ok((source, token, hint)) => match GitHub::new() {
@@ -379,7 +376,11 @@ pub async fn verify_github_connection(
             }
             Err(error) => (
                 AuthStatus {
-                    error: Some(error.message.to_owned()),
+                    error: hint
+                        .into_iter()
+                        .chain([error.code])
+                        .map(Message::from)
+                        .collect(),
                     ..AuthStatus::new(source)
                 },
                 error.status,
@@ -387,7 +388,7 @@ pub async fn verify_github_connection(
         },
         Err(error) => (
             AuthStatus {
-                error: Some(error.to_owned()),
+                error: vec![error.into()],
                 ..AuthStatus::new(Source::None)
             },
             GlobalStatus::Error,
@@ -398,15 +399,15 @@ pub async fn verify_github_connection(
 }
 
 #[tauri::command]
-pub async fn set_manual_token(token: String) -> Result<(), String> {
+pub async fn set_manual_token(token: String) -> Result<(), Message> {
     let token = Zeroizing::new(token);
     if token.trim().is_empty() {
         return Err(NO_TOKEN.into());
     }
-    let api = GitHub::new().map_err(|error| error.message)?;
+    let api = GitHub::new().map_err(|error| error.code)?;
     api.account(token.trim())
         .await
-        .map_err(|error| error.message)?;
+        .map_err(|error| error.code)?;
     vault(move || {
         credential()?
             .set_password(token.trim())
@@ -417,7 +418,7 @@ pub async fn set_manual_token(token: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn clear_manual_token() -> Result<(), String> {
+pub async fn clear_manual_token() -> Result<(), Message> {
     vault(|| match credential()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err(VAULT_ERROR),

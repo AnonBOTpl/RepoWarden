@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { onMounted, ref } from 'vue'
+import { applyLanguage, errorMessage, formatDate, formatNumber, languages, preference, t, type Language, type Message } from '../i18n'
 import type { AppConfig, AuthMode, AuthStatus, GitStatus } from '../settings'
 
 const emit = defineEmits<{ busyChange: [busy: boolean] }>()
@@ -11,22 +12,29 @@ const git = ref<GitStatus | null>(null)
 const auth = ref<AuthStatus | null>(null)
 const token = ref('')
 const busy = ref(false)
-const settingsMessage = ref('')
-const authMessage = ref('')
-const gitError = ref('')
-const priorityLabels = { high: 'Wysoki', normal: 'Zwykły', low: 'Niski' }
-const sources = { gh_cli: 'GitHub CLI (gh)', manual: 'Token ręczny', none: 'Brak' }
+const settingsMessage = ref<Message | null>(null)
+const selectedLanguage = ref(preference.value)
+const authMessages = ref<Message[]>([])
+const gitError = ref(false)
+const priorities = ['high', 'normal', 'low'] as const
 
-function message(error: unknown, fallback: string) {
-  return typeof error === 'string' ? error : fallback
+function changeLanguage() {
+  return run(async () => {
+    try {
+      applyLanguage(await invoke<Language>('set_language', { preference: selectedLanguage.value }))
+    } catch (error) {
+      selectedLanguage.value = preference.value
+      settingsMessage.value = errorMessage(error, 'error.language_save')
+    }
+  })
 }
 
 async function detectGit() {
-  gitError.value = ''
+  gitError.value = false
   try {
     git.value = await invoke<GitStatus>('check_git_available')
   } catch {
-    gitError.value = 'Nie udało się sprawdzić dostępności Git.'
+    gitError.value = true
   }
 }
 
@@ -37,7 +45,7 @@ onMounted(() => {
     config.value = value
     savedMode.value = value.authMode
   }).catch(() => {
-    settingsMessage.value = 'Nie udało się wczytać ustawień.'
+    settingsMessage.value = { code: 'error.settings_load' }
   })
 })
 
@@ -53,8 +61,14 @@ async function run(action: () => Promise<void>) {
   }
 }
 
-async function saveConfig() {
-  if (!config.value) return
+async function saveConfig(event: SubmitEvent) {
+  if (!config.value || !(event.currentTarget instanceof HTMLFormElement)) return
+  const invalid = event.currentTarget.querySelector<HTMLInputElement>('input:invalid')
+  if (invalid) {
+    settingsMessage.value = { code: invalid.name === 'maxConcurrency' ? 'error.config_concurrency' : 'error.config_intervals' }
+    invalid.focus()
+    return
+  }
   const next = config.value
   await run(async () => {
     try {
@@ -62,11 +76,11 @@ async function saveConfig() {
       if (savedMode.value !== next.authMode) {
         savedMode.value = next.authMode
         auth.value = null
-        authMessage.value = ''
+        authMessages.value = []
       }
-      settingsMessage.value = 'Zapisano ustawienia.'
+      settingsMessage.value = { code: 'settings.saved' }
     } catch (error) {
-      settingsMessage.value = message(error, 'Nie udało się zapisać ustawień.')
+      settingsMessage.value = errorMessage(error, 'error.settings_save')
     }
   })
 }
@@ -74,13 +88,13 @@ async function saveConfig() {
 function verify() {
   return run(async () => {
     auth.value = null
-    authMessage.value = 'Sprawdzanie połączenia…'
+    authMessages.value = [{ code: 'settings.connection_testing' }]
     try {
       const [result] = await Promise.all([invoke<AuthStatus>('verify_github_connection'), detectGit()])
       auth.value = result
-      authMessage.value = result.error ?? 'Token GitHub jest poprawny.'
+      authMessages.value = result.error.length ? result.error : [{ code: 'settings.token_valid' }]
     } catch {
-      authMessage.value = 'Nie udało się sprawdzić połączenia z GitHubem.'
+      authMessages.value = [{ code: 'error.connection_test' }]
     }
   })
 }
@@ -90,15 +104,13 @@ function setToken() {
     const value = token.value.trim()
     token.value = ''
     if (!value) return
-    authMessage.value = 'Sprawdzanie tokena…'
+    authMessages.value = [{ code: 'settings.token_testing' }]
     try {
       await invoke('set_manual_token', { token: value })
       auth.value = null
-      authMessage.value = 'Zapisano token w Menedżerze poświadczeń Windows.'
+      authMessages.value = [{ code: 'settings.token_saved' }]
     } catch (error) {
-      const fallback = 'Nie udało się zapisać tokena.'
-      const detail = message(error, fallback)
-      authMessage.value = detail.includes(value) ? fallback : detail
+      authMessages.value = [errorMessage(error, 'error.token_save')]
     }
   })
 }
@@ -109,15 +121,11 @@ function clearToken() {
     try {
       await invoke('clear_manual_token')
       auth.value = null
-      authMessage.value = 'Usunięto ręczny token.'
+      authMessages.value = [{ code: 'settings.token_removed' }]
     } catch (error) {
-      authMessage.value = message(error, 'Nie udało się usunąć ręcznego tokena.')
+      authMessages.value = [errorMessage(error, 'error.token_remove')]
     }
   })
-}
-
-function formatReset(timestamp: number) {
-  return new Date(timestamp * 1000).toLocaleString('pl-PL')
 }
 
 function rememberCloseAction(action: 'tray' | 'exit') {
@@ -129,75 +137,84 @@ defineExpose({ rememberCloseAction })
 
 <template>
   <section class="settings-view" aria-labelledby="settings-title">
-    <h1 id="settings-title" ref="title" tabindex="-1">Ustawienia</h1>
+    <h1 id="settings-title" ref="title" tabindex="-1">{{ t('settings.title') }}</h1>
     <div class="settings-columns">
-      <form class="settings-card" @submit.prevent="saveConfig">
-        <h2>Aplikacja</h2>
+      <form class="settings-card" novalidate @submit.prevent="saveConfig">
+        <h2>{{ t('settings.application') }}</h2>
+        <fieldset :disabled="busy">
+          <label>
+            {{ t('settings.language') }}
+            <select v-model="selectedLanguage" @change="changeLanguage">
+              <option value="auto">{{ t('settings.language_auto') }}</option>
+              <option v-for="language in languages" :key="language.code" :value="language.code" :lang="language.code">{{ language.name }}</option>
+            </select>
+          </label>
+        </fieldset>
         <fieldset v-if="config" :disabled="busy">
           <div class="intervals">
-            <label v-for="(label, priority) in priorityLabels" :key="priority">
-              {{ label }} (s)
+            <label v-for="priority in priorities" :key="priority">
+              {{ t(`settings.priority_${priority}`) }}
               <input v-model.number="config.intervals[priority]" type="number" min="60" max="4294967295" step="1" required />
             </label>
           </div>
-          <p>Interwały według priorytetu, minimum 60 sekund.</p>
+          <p>{{ t('settings.intervals') }}</p>
           <label>
-            Limit równoległości
-            <input v-model.number="config.maxConcurrency" type="number" min="1" max="6" step="1" required />
+            {{ t('settings.concurrency') }}
+            <input v-model.number="config.maxConcurrency" name="maxConcurrency" type="number" min="1" max="6" step="1" required />
           </label>
           <label>
-            Przy zamykaniu okna
+            {{ t('settings.close_behavior') }}
             <select v-model="config.closeBehavior">
-              <option value="ask">Pytaj za każdym razem</option>
-              <option value="tray">Ukryj w zasobniku</option>
-              <option value="exit">Zakończ aplikację</option>
+              <option value="ask">{{ t('settings.close_ask') }}</option>
+              <option value="tray">{{ t('settings.close_tray') }}</option>
+              <option value="exit">{{ t('settings.close_exit') }}</option>
             </select>
           </label>
           <label class="checkbox">
             <input v-model="config.autostart" type="checkbox" />
-            Uruchamiaj z Windowsem
+            {{ t('settings.autostart') }}
           </label>
           <label>
-            Źródło tokena GitHub
+            {{ t('settings.auth_mode') }}
             <select v-model="config.authMode">
-              <option value="auto">Automatycznie (gh, potem token ręczny)</option>
-              <option value="manual">Tylko token ręczny</option>
+              <option value="auto">{{ t('settings.auth_auto') }}</option>
+              <option value="manual">{{ t('settings.auth_manual') }}</option>
             </select>
           </label>
-          <button type="submit" class="settings-primary">Zapisz ustawienia</button>
+          <button type="submit" class="settings-primary">{{ t('settings.save') }}</button>
         </fieldset>
-        <p v-if="settingsMessage" role="status">{{ settingsMessage }}</p>
+        <p v-if="settingsMessage" role="status">{{ t(settingsMessage) }}</p>
       </form>
 
       <section class="settings-card" aria-labelledby="github-title">
-        <h2 id="github-title">GitHub i Git</h2>
-        <p v-if="gitError" role="alert">{{ gitError }}</p>
-        <p v-else-if="!git" role="status">Wykrywanie Git…</p>
-        <p v-else-if="git.available">Git {{ git.version }}</p>
-        <p v-else class="settings-warning" role="alert">Nie znaleziono Git lub nie można go uruchomić. Zainstaluj Git i sprawdź PATH.</p>
+        <h2 id="github-title">{{ t('settings.git_section') }}</h2>
+        <p v-if="gitError" role="alert">{{ t('error.git_check') }}</p>
+        <p v-else-if="!git" role="status">{{ t('settings.git_detecting') }}</p>
+        <p v-else-if="git.available">{{ t('settings.git_version', { version: git.version ?? t('common.unavailable') }) }}</p>
+        <p v-else class="settings-warning" role="alert">{{ t('settings.git_missing') }}</p>
 
         <fieldset :disabled="busy">
           <label>
-            Token ręczny (PAT)
+            {{ t('settings.pat') }}
             <input v-model="token" type="password" maxlength="1024" autocomplete="off" spellcheck="false" @keydown.enter.prevent="setToken" />
           </label>
           <div class="settings-actions">
-            <button type="button" :disabled="!token.trim()" @click="setToken">Zapisz token</button>
-            <button type="button" @click="clearToken">Usuń ręczny token</button>
+            <button type="button" :disabled="!token.trim()" @click="setToken">{{ t('settings.token_save') }}</button>
+            <button type="button" @click="clearToken">{{ t('settings.token_remove') }}</button>
           </div>
-          <button type="button" class="settings-primary" :disabled="!config || config.authMode !== savedMode" @click="verify">Testuj połączenie</button>
+          <button type="button" class="settings-primary" :disabled="!config || config.authMode !== savedMode" @click="verify">{{ t('settings.connection_test') }}</button>
         </fieldset>
-        <p v-if="config && config.authMode !== savedMode">Zapisz zmianę źródła tokena przed testem połączenia.</p>
-        <p v-if="authMessage" role="status">{{ authMessage }}</p>
+        <p v-if="config && config.authMode !== savedMode">{{ t('settings.auth_mode_unsaved') }}</p>
+        <p v-if="authMessages.length" role="status">{{ authMessages.map((message) => t(message)).join(' ') }}</p>
         <dl v-if="auth">
-          <dt>Źródło tokena</dt><dd>{{ sources[auth.source] }}</dd>
-          <dt>Konto</dt><dd>{{ auth.username ?? '—' }}</dd>
-          <dt>Pozostały limit API</dt><dd>{{ auth.rateLimitRemaining ?? '—' }}</dd>
+          <dt>{{ t('settings.token_source') }}</dt><dd>{{ t(`settings.source_${auth.source}`) }}</dd>
+          <dt>{{ t('settings.account') }}</dt><dd>{{ auth.username ?? t('common.unavailable') }}</dd>
+          <dt>{{ t('settings.rate_remaining') }}</dt><dd>{{ auth.rateLimitRemaining === null ? t('common.unavailable') : formatNumber(auth.rateLimitRemaining) }}</dd>
           <template v-if="auth.rateLimitReset !== null">
-            <dt>Odnowienie limitu</dt><dd>{{ formatReset(auth.rateLimitReset) }}</dd>
+            <dt>{{ t('settings.rate_reset') }}</dt><dd>{{ formatDate(new Date(auth.rateLimitReset * 1000)) }}</dd>
           </template>
         </dl>
-        <p v-if="!auth?.connected" class="settings-warning">Śledzenie PR wymaga poprawnego tokena. Git dla publicznych repozytoriów nie wymaga tokena API.</p>
+        <p v-if="!auth?.connected" class="settings-warning">{{ t('settings.pr_warning') }}</p>
       </section>
     </div>
   </section>

@@ -8,7 +8,7 @@
 - `PLAN.md` jest źródłem wymagań: cel aplikacji, zasady projektowe, stack, wygląd i etapy wdrożenia.
 - `SPEC.md` jest źródłem prawdy dla kontraktów technicznych: komendy Tauri, zdarzenia, formaty plików, algorytmy synchronizacji, harmonogram.
 - Przeczytaj oba pliki w całości przed rozpoczęciem pracy. Nie zakładaj niczego, czego tam nie ma. W razie sprzeczności lub luki zapytaj użytkownika.
-- Realizuj projekt etapami, w kolejności z `PLAN.md` (1, 2, 3, 4a, 4b, 4c, 5). Etap 6 tylko po wyraźnym poleceniu użytkownika.
+- Realizuj projekt etapami, w kolejności z `PLAN.md` (1, 2, 2.5, 3, 4a, 4b, 4c, 5). Etap 6 tylko po wyraźnym poleceniu użytkownika.
 
 ## 3. Zakończenie etapu
 - Po zakończeniu etapu sprawdź **kryteria ukończenia** tego etapu z `PLAN.md` i podsumuj, które są spełnione, a które nie (i dlaczego).
@@ -29,6 +29,7 @@
 - Nie wykonuj `git push` bez wyraźnego polecenia użytkownika.
 
 ## 6. Standardy kodu i bezpieczeństwo
+- Nie wpisuj na stałe tekstów widocznych dla użytkownika. Wszystkie komunikaty aplikacji, także błędy, tooltipy, zasobnik i powiadomienia, przechodzą przez i18n. Nazwa „RepoWarden” i oryginalne dane zewnętrzne nie są tłumaczone.
 - Dostarczaj kompletne, spójne pliki bez pomijania fragmentów kodu placeholderami.
 - Nie zapisuj ani nie loguj tokenów GitHuba w jawnej formie: w kodzie, logach aplikacji, plikach konfiguracyjnych, `DEVLOG.md` ani komunikatach commitów.
 - Dbaj o niską złożoność komponentów UI i spójny ciemny styl zgodny z `PLAN.md`.

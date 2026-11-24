@@ -3,19 +3,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Minus, Settings, Square, X } from 'lucide-vue-next'
 import appIcon from '../../generated-icons/32x32.png'
 import type { GlobalStatus } from '../settings'
+import { t, type Message } from '../i18n'
 
 defineProps<{ status: GlobalStatus; settingsOpen: boolean; settingsBusy: boolean }>()
-const emit = defineEmits<{ windowError: [message: string]; toggleSettings: [] }>()
-const labels: Record<GlobalStatus, string> = {
-  idle: 'Bezczynny', syncing: 'Synchronizacja', error: 'Błąd', offline: 'Brak połączenia', rate_limited: 'Limit API',
-}
+const emit = defineEmits<{ windowError: [message: Message]; toggleSettings: [] }>()
 const appWindow = getCurrentWindow()
 
 async function run(action: () => Promise<void>) {
   try {
     await action()
   } catch {
-    emit('windowError', 'Nie udało się wykonać operacji na oknie.')
+    emit('windowError', { code: 'error.window_action' })
   }
 }
 </script>
@@ -27,21 +25,21 @@ async function run(action: () => Promise<void>) {
       <span>RepoWarden</span>
     </div>
     <div class="drag-space" data-tauri-drag-region></div>
-    <span class="status" :data-status="status" role="status" aria-label="Status aplikacji">
-      <span class="status-dot" aria-hidden="true"></span> {{ labels[status] }}
+    <span class="status" :data-status="status" role="status" :aria-label="t('window.status')">
+      <span class="status-dot" aria-hidden="true"></span> {{ t(`status.${status}`) }}
     </span>
-    <button type="button" class="window-button settings-button" title="Ustawienia" aria-label="Ustawienia"
+    <button type="button" class="window-button settings-button" :title="t('settings.title')" :aria-label="t('settings.title')"
       :aria-pressed="settingsOpen" :disabled="settingsBusy" @click="emit('toggleSettings')">
       <Settings :size="16" aria-hidden="true" />
     </button>
-    <div class="window-controls" role="group" aria-label="Sterowanie oknem">
-      <button type="button" class="window-button" title="Minimalizuj" aria-label="Minimalizuj" @click="run(() => appWindow.minimize())">
+    <div class="window-controls" role="group" :aria-label="t('window.controls')">
+      <button type="button" class="window-button" :title="t('window.minimize')" :aria-label="t('window.minimize')" @click="run(() => appWindow.minimize())">
         <Minus :size="16" aria-hidden="true" />
       </button>
-      <button type="button" class="window-button" title="Maksymalizuj lub przywróć" aria-label="Maksymalizuj lub przywróć" @click="run(() => appWindow.toggleMaximize())">
+      <button type="button" class="window-button" :title="t('window.maximize')" :aria-label="t('window.maximize')" @click="run(() => appWindow.toggleMaximize())">
         <Square :size="13" aria-hidden="true" />
       </button>
-      <button type="button" class="window-button close-button" title="Zamknij" aria-label="Zamknij" @click="run(() => appWindow.close())">
+      <button type="button" class="window-button close-button" :title="t('window.close')" :aria-label="t('window.close')" @click="run(() => appWindow.close())">
         <X :size="18" aria-hidden="true" />
       </button>
     </div>
