@@ -1,0 +1,25 @@
+export type GlobalStatus = 'idle' | 'syncing' | 'error' | 'offline' | 'rate_limited'
+export type AuthMode = 'auto' | 'manual'
+
+export interface AppConfig {
+  schemaVersion: number
+  intervals: { high: number; normal: number; low: number }
+  maxConcurrency: number
+  closeBehavior: 'ask' | 'tray' | 'exit'
+  autostart: boolean
+  authMode: AuthMode
+}
+
+export interface GitStatus {
+  available: boolean
+  version: string | null
+}
+
+export interface AuthStatus {
+  connected: boolean
+  source: 'gh_cli' | 'manual' | 'none'
+  username: string | null
+  rateLimitRemaining: number | null
+  rateLimitReset: number | null
+  error: string | null
+}

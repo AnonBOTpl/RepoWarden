@@ -1,13 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth;
 mod config;
 
+use auth::{check_git_available, clear_manual_token, set_manual_token, verify_github_connection};
+use auto_launch::{AutoLaunch, WindowsEnableMode};
 use config::{AppConfig, CloseAction, CloseBehavior, ConfigStore};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt;
 
 const MAIN: &str = "main";
 const CLOSE_REQUESTED: &str = "app://close-requested";
@@ -37,9 +41,55 @@ fn get_config(app: AppHandle, store: State<'_, ConfigStore>) -> AppConfig {
     store.get()
 }
 
+fn autostart_writer(app: &AppHandle) -> Result<AutoLaunch, &'static str> {
+    let error = "Nie udało się przygotować autostartu Windows.";
+    let exe = std::env::current_exe().map_err(|_| error)?;
+    let path = exe.to_str().ok_or(error)?;
+    // Wtyczka nie cytuje ścieżki EXE. Wpis Run musi być bezpieczny również w Program Files.
+    Ok(AutoLaunch::new(
+        &app.package_info().name,
+        &format!("\"{path}\""),
+        WindowsEnableMode::CurrentUser,
+        &[] as &[&str],
+    ))
+}
+
+fn apply_autostart(writer: &AutoLaunch, enabled: bool) -> Result<(), &'static str> {
+    let result = if enabled {
+        writer.enable()
+    } else {
+        writer.disable()
+    };
+    result.map_err(|_| "Nie udało się zmienić autostartu Windows.")
+}
+
 #[tauri::command]
-fn save_config(store: State<'_, ConfigStore>, config: AppConfig) -> Result<(), String> {
-    store.update(|current| *current = config)
+fn save_config(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    config: AppConfig,
+) -> Result<(), String> {
+    config.validate()?;
+    if store.get().autostart == config.autostart {
+        return store.update(|current| *current = config);
+    }
+    let previous = app
+        .autolaunch()
+        .is_enabled()
+        .map_err(|_| "Nie udało się odczytać stanu autostartu Windows.")?;
+    let writer = autostart_writer(&app)?;
+    let outcome = apply_autostart(&writer, config.autostart)
+        .map_err(String::from)
+        .and_then(|()| store.update(|current| *current = config));
+    if let Err(error) = outcome {
+        if apply_autostart(&writer, previous).is_err() {
+            return Err(format!(
+                "{error} Nie udało się przywrócić poprzedniego stanu autostartu Windows."
+            ));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -142,6 +192,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            check_git_available,
+            verify_github_connection,
+            set_manual_token,
+            clear_manual_token,
             handle_close_action
         ])
         .run(tauri::generate_context!())

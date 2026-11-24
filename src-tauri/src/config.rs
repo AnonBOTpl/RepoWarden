@@ -36,9 +36,9 @@ impl From<CloseAction> for CloseBehavior {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum AuthMode {
+pub enum AuthMode {
     Auto,
     Manual,
 }
@@ -122,7 +122,7 @@ pub struct AppConfig {
     schema_version: u64,
     pub close_behavior: CloseBehavior,
     auth_mode: AuthMode,
-    autostart: bool,
+    pub autostart: bool,
     max_concurrency: u8,
     intervals: Intervals,
     default_mode: RepoMode,
@@ -155,7 +155,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), &'static str> {
         if self.schema_version != SCHEMA_VERSION {
             return Err("Nieobsługiwana wersja konfiguracji.");
         }
@@ -227,6 +227,10 @@ impl ConfigStore {
 
     pub fn get(&self) -> AppConfig {
         self.config.lock().unwrap().clone()
+    }
+
+    pub fn auth_mode(&self) -> AuthMode {
+        self.config.lock().unwrap().auth_mode
     }
 
     pub fn close_behavior(&self) -> CloseBehavior {

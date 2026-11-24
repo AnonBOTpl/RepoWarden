@@ -4,6 +4,7 @@ import { ref } from 'vue'
 
 type CloseAction = 'tray' | 'exit'
 
+const emit = defineEmits<{ remembered: [action: CloseAction] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 const remember = ref(false)
 const busy = ref(false)
@@ -22,6 +23,7 @@ async function choose(action: CloseAction) {
   error.value = ''
   try {
     await invoke('handle_close_action', { action, remember: remember.value })
+    if (remember.value) emit('remembered', action)
     dialog.value?.close()
   } catch (reason) {
     error.value = typeof reason === 'string' ? reason : 'Nie udało się zamknąć okna.'
