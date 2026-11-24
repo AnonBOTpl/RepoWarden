@@ -1,0 +1,304 @@
+# RepoWarden — Specyfikacja techniczna (`SPEC.md`)
+
+Dokument precyzuje kontrakty danych, komendy Tauri v2, zdarzenia i reguły działania backendu (Rust) oraz frontendu (Vue 3). Jest uzupełnieniem `PLAN.md` (wymagania i etapy) i `AGENTS.md` (zasady pracy). W razie sprzeczności z `PLAN.md` zapytaj użytkownika.
+
+**Główna i domyślna funkcja aplikacji: klonowanie repozytoriów na dysk (`mode: "clone"`) i ich lokalna aktualizacja. Tryb `watch` (bez kopii na dysku) jest wyłącznie opcją dodatkową, opisaną w §5.6.**
+
+---
+
+## 1. Architektura Tauri v2
+
+### 1.1. Zależności (`src-tauri/Cargo.toml`)
+- `tauri` v2 z funkcją `tray-icon`.
+- `tauri-plugin-notification`, `tauri-plugin-dialog`, `tauri-plugin-single-instance`, `tauri-plugin-autostart` (+ odpowiedniki `@tauri-apps/plugin-*` po stronie JS tam, gdzie potrzebne).
+- `reqwest` (`json`, `rustls-tls`), `tokio` (`sync`, `time`, `process`, `fs`, `rt-multi-thread`), `serde`, `serde_json`, `uuid`, `chrono`, `keyring`.
+
+### 1.2. Uprawnienia (`src-tauri/capabilities/default.json`)
+- `core:window:default`, `core:window:allow-minimize`, `core:window:allow-toggle-maximize`, `core:window:allow-close`, `core:window:allow-hide`, `core:window:allow-show`, `core:window:allow-set-focus`, `core:window:allow-start-dragging` (własny pasek tytułu, `decorations: false`).
+- `notification:default`, `dialog:default`, uprawnienia autostartu zgodnie z dokumentacją wtyczki.
+
+### 1.3. Ikony
+Skopiuj `./generated-icons` do `src-tauri/icons` i skonfiguruj `bundle.icon` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`). Tray (`TrayIconBuilder`) używa `app.default_window_icon()`.
+
+---
+
+## 2. Okno i tray
+
+- Nasłuchuj `tauri::WindowEvent::CloseRequested`.
+- `closeBehavior == "ask"`: `api.prevent_close()` + emit `app://close-requested` (modal: **Zminimalizuj do tray** / **Zamknij całkowicie** / checkbox „Zapamiętaj mój wybór”, zapisuje `"tray"` lub `"exit"`).
+- `closeBehavior == "tray"`: `prevent_close()` + `window.hide()`.
+- Lewy klik na ikonę tray lub „Otwórz RepoWarden” w menu tray: `window.show()` + `window.set_focus()`. Menu tray: „Otwórz RepoWarden”, „Synchronizuj teraz”, „Zakończ”.
+- Single-instance: druga instancja pokazuje okno pierwszej i kończy się.
+
+---
+
+## 3. Zdarzenia i powiadomienia
+
+### 3.1. Model zdarzenia (`RepoEvent`)
+```json
+{
+  "id": "uuid",
+  "repoId": "uuid",
+  "repoName": "owner/repo",
+  "kind": "commits_pushed",
+  "branch": "main",
+  "prNumber": null,
+  "title": null,
+  "count": 3,
+  "oldSha": "a1b2c3d",
+  "newSha": "d4e5f6a",
+  "commitsPreview": [{ "sha": "d4e5f6a", "subject": "Fix crash", "author": "Jan" }],
+  "url": "https://github.com/owner/repo/compare/a1b2c3d...d4e5f6a",
+  "at": "2026-11-24T22:00:00Z"
+}
+```
+Dozwolone `kind`: `commits_pushed`, `force_pushed`, `branch_created`, `branch_deleted`, `pr_opened`, `pr_ready` (draft → open), `pr_merged`, `pr_closed`, `pr_reopened`, `pr_pushed` (nowe commity w PR, domyślnie wyłączone), `repo_unavailable`. `commitsPreview` ma maks. 5 wpisów.
+
+### 3.2. Baseline
+Gdy `state.repos[id].baselineDone == false`, pierwsza udana synchronizacja tylko zapisuje stan (`remoteHeads`, `knownPrs`, ETagi) i ustawia `baselineDone = true`. **Nie** generuje zdarzeń ani powiadomień.
+
+### 3.3. Filtrowanie
+Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu) oraz `notify` (`commits`, `pullRequests`, `forcePush`, `branches`). Zdarzenia odfiltrowane trafiają tylko do logu.
+
+### 3.4. EventBatcher (powiadomienia zbiorcze)
+- Backend zbiera zdarzenia w buforze. Flush następuje po `notifications.batchWindowSeconds` (domyślnie 20 s) ciszy lub najpóźniej po 60 s od pierwszego zdarzenia w buforze.
+- Flush emituje `app://repo-activity` z **tablicą** zdarzeń.
+- Okno widoczne (`window.is_visible() == Ok(true)`): frontend pokazuje jeden zgrupowany in-app toast.
+- Okno ukryte/zminimalizowane: backend wysyła jedno powiadomienie systemowe (`app.notification().builder()`).
+  - 1 zdarzenie: konkretny tytuł i treść.
+  - więcej: tytuł „RepoWarden: N zmian w M repozytoriach”, treść to pierwsze 3 linie + „i K więcej”.
+- Każde zdarzenie, niezależnie od grupowania, trafia osobno do logu (`events.json`, `app://log-entry`).
+- Gdy w jednym cyklu repozytorium zyska więcej niż 20 nowych gałęzi, zgłoś jedno zdarzenie zbiorcze (`count`).
+
+---
+
+## 4. Uwierzytelnianie i GitHub REST API
+
+### 4.1. Token
+1. `gh auth token` w tle (Windows: `CREATE_NO_WINDOW = 0x08000000`). Kod `0` i niepusty wynik → źródło `"gh_cli"`.
+2. Ręczny token: przechowywany w Windows Credential Manager przez crate `keyring` (service `RepoWarden`, user `github-token`). Komendy `set_manual_token` / `clear_manual_token`. **Nigdy** w `config.json`.
+3. Brak tokena: działają operacje gita (klonowanie, aktualizacja, wykrywanie zmian); śledzenie PR wyłączone, UI pokazuje ostrzeżenie.
+- Token trzymaj w pamięci tylko tak długo, jak potrzeba; nie loguj go; w logach i komunikatach błędów redaguj nagłówek `Authorization` oraz URL-e w formie `https://user:secret@host`.
+- **Wyłącznie metody GET/HEAD.** Wrapper nad `reqwest` ma odrzucać każdą inną metodę.
+
+### 4.2. Nagłówki
+`User-Agent: RepoWarden`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Authorization: Bearer <token>` (gdy jest).
+
+### 4.3. Endpointy
+- Weryfikacja: `GET /user` (konto) i `GET /rate_limit` (limit; nie zużywa limitu).
+- Pull Requesty: `GET /repos/{owner}/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=30`.
+- Tylko tryb opcjonalny `watch` (§5.6), szczegóły zmiany gałęzi: `GET /repos/{owner}/{repo}/compare/{old}...{new}` (pole `status`: `ahead` / `diverged` / `behind` / `identical`, `ahead_by`, lista commitów). Wywoływane tylko, gdy `ls-remote` wykrył zmianę SHA. Bez tokena: pokaż samą zmianę SHA bez szczegółów.
+- Lista gałęzi do formularza: **nie przez API**, tylko `git ls-remote --heads` (sekcja 5).
+
+### 4.4. Algorytm śledzenia PR
+1. Żądanie strony 1 z `If-None-Match: <etags.pulls>`. `304` → koniec, brak zmian (z tokenem odpowiedź 304 nie zużywa głównego limitu).
+2. `200` → zapisz nowy ETag i przetwarzaj strony po kolei, dopóki `updated_at` ostatniego elementu strony jest większe niż `pullsCursor` (maks. 5 stron; przy przekroczeniu dopisz ostrzeżenie do logu).
+3. Dla każdego PR porównaj z `knownPrs[number]`:
+   - brak wpisu → `pr_opened` (lub `pr_merged` / `pr_closed`, jeśli już zakończony),
+   - status `draft` → `open`: `pr_ready`,
+   - `open` → `merged`: `pr_merged`,
+   - `open` → `closed`: `pr_closed`,
+   - `closed` → `open`: `pr_reopened`,
+   - zmiana `head.sha` przy statusie `open`: `pr_pushed` (tylko gdy włączone),
+   - zmiana samego `updatedAt` (komentarze, etykiety): **brak zdarzenia**, tylko aktualizacja stanu.
+4. Mapowanie statusu: `draft == true` → `draft`; `merged_at != null` → `merged`; `state == "open"` → `open`; w przeciwnym razie `closed`.
+5. Po przetworzeniu: `pullsCursor = max(updated_at)`; przytnij `knownPrs` do 200 wpisów (najpierw zamknięte, najstarsze).
+6. Baseline: tylko strona 1, bez zdarzeń.
+- Repozytoria z `trackPullRequests == false` w ogóle nie wykonują zapytań API (w trybie `watch` dotyczy to też `compare`).
+
+### 4.5. Limity API
+- Po **każdej** odpowiedzi aktualizuj współdzielony stan limitu z nagłówków `x-ratelimit-remaining` i `x-ratelimit-reset`.
+- `remaining` poniżej 5% limitu (lub < 50): wstrzymaj zadania wymagające API do `reset`, status `rate_limited` (zadania czysto gitowe, czyli klonowanie i aktualizacja, działają dalej).
+- Odpowiedź `403` / `429` z `retry-after` lub `remaining == 0`: wstrzymaj do wskazanego czasu. Limit wtórny (komunikat o secondary rate limit): backoff ≥ 60 s, wykładniczo.
+- `404`: repozytorium usunięte/prywatne/przeniesione, patrz 6.4.
+
+---
+
+## 5. Lokalne operacje Git
+
+### 5.1. Zasady wspólne
+- Procesy przez `tokio::process::Command` z argumentami jako tablica (nigdy łańcuch powłoki), Windows: `CREATE_NO_WINDOW`.
+- Środowisko: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `LC_ALL=C`. Timeouty: `ls-remote` 60 s, `fetch` 300 s, `clone` 30 min (z możliwością anulowania). Po timeoucie zabij proces.
+- Walidacja wejścia: `owner`/`repo` pasują do `^[A-Za-z0-9._-]+$`; URL musi być `https://github.com/owner/repo(.git)` (lub `git@github.com:owner/repo.git`); żaden argument nie zaczyna się od `-`; przed ścieżkami i URL-ami używaj `--`.
+- Zawsze `--no-recurse-submodules`. Nigdy nie uruchamiaj niczego z zawartości repozytorium.
+- Mapowanie błędów gita na kody: `auth_required`, `not_found`, `network`, `timeout`, `dubious_ownership` (błąd `safe.directory`), `git_missing`, `other`. W UI czytelny komunikat po polsku, w logu przycięty i zredagowany stderr.
+
+### 5.2. Dodawanie repozytorium (domyślnie `mode: "clone"`)
+`NewRepoInput.mode` domyślnie `"clone"`; `localPath` jest wymagany. `validate_local_path(path, url)` zwraca stan: `missing`, `empty`, `matching_repo`, `other_repo`, `non_empty_no_git`.
+- `missing` / `empty`: klonowanie, `managedByApp = true`:
+  - `branchesMode == "all"`: `git clone <url> <path>`,
+  - `branchesMode == "selected"`: `git clone --single-branch --branch <pierwsza wybrana> <url> <path>`; pozostałe wybrane gałęzie pobiera pierwszy cykl synchronizacji (5.3) jawnymi refspecami,
+  - z `--filter=blob:none`, gdy `partialClone == true`.
+  - Przed klonowaniem sprawdź przez `ls-remote`, że wybrane gałęzie istnieją.
+- `matching_repo`: zweryfikuj `git -C <path> remote get-url origin`, porównując **znormalizowane** adresy (https vs ssh, `.git`, wielkość liter w owner/repo). `managedByApp = false`. Nie zmieniaj konfiguracji remote użytkownika.
+- `other_repo` i `non_empty_no_git`: odmów z czytelnym błędem.
+
+### 5.3. Cykl synchronizacji (tryb `clone`)
+1. `git ls-remote --heads origin`. Przefiltruj do śledzonych gałęzi (`selectedBranches` lub wszystkie).
+2. Porównaj z `state.remoteHeads` (mapa gałąź → SHA). Bez różnic: koniec cyklu (bez `fetch`), PR wg 4.4.
+3. Są różnice: pobierz:
+   - `all`: `git fetch origin --prune --no-recurse-submodules` (wszystkie gałęzie dostępne lokalnie jako `origin/*`; **nie** tworzy lokalnych gałęzi),
+   - `selected`: `git fetch origin --no-recurse-submodules +refs/heads/<b>:refs/remotes/origin/<b>` dla każdej wybranej gałęzi.
+   - `state.remoteHeads` aktualizuj dopiero po **udanym** fetchu.
+4. Wylicz zdarzenia na gałąź:
+   - nowa gałąź → `branch_created`; zniknęła → `branch_deleted`,
+   - `old` jest przodkiem `new` (`git merge-base --is-ancestor old new`, kod 0) → `commits_pushed`: `count` z `git rev-list --count old..new`, podgląd z `git log --format=%h%x1f%an%x1f%s -n 5 old..new`,
+   - `old` nie jest przodkiem `new` (kod 1) → `force_pushed`,
+   - brak obiektu `old` lokalnie (np. partial clone) → traktuj jak `commits_pushed` bez podglądu.
+5. Zastosuj `updateMode` (5.4).
+6. Zapisz `state.json`, zbuforuj zdarzenia w `EventBatcher` (jeśli `baselineDone`), wykonaj śledzenie PR (4.4), jeśli włączone.
+
+### 5.4. Aktualizacja lokalnych gałęzi (`updateMode`)
+- `ff-safe` (**domyślnie**): dla lokalnych gałęzi, których upstream to `origin/<b>` i które się przesunęły:
+  - gałąź **nie** jest bieżąca (`HEAD`): jeśli lokalny SHA jest przodkiem zdalnego (`merge-base --is-ancestor`), wykonaj `git update-ref refs/heads/<b> <new> <old>` (zapis warunkowy: tylko gdy gałąź nadal wskazuje `<old>`),
+  - gałąź jest bieżąca: tylko gdy `git status --porcelain` jest pusty **i** nie trwa merge/rebase/cherry-pick (brak `MERGE_HEAD`, `rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD` w katalogu `.git`), wykonaj `git merge --ff-only origin/<b>`,
+  - w pozostałych przypadkach (lokalne zmiany, rozbieżna historia, trwająca operacja) pomiń i dopisz do logu powód. Nie jest to błąd synchronizacji.
+- `fetch-only`: tylko pobieranie (krok 5.3.3), lokalne gałęzie pozostają bez zmian.
+- Zabronione w każdym trybie: `checkout`/`switch`, tworzenie lokalnych gałęzi, `reset`, `clean`, `stash`, `pull`, `rebase`, `push`.
+
+### 5.5. Usuwanie repozytorium
+- Usunięcie z obserwowania nie dotyka dysku.
+- `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Na Windows przed `remove_dir_all` zdejmij atrybut „tylko do odczytu” z plików w `.git`.
+
+### 5.6. Tryb opcjonalny `watch` (bez kopii na dysku)
+Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekcji „Zaawansowane” formularza repozytorium (formularz zawsze startuje z `clone`).
+- `localPath = null`, `managedByApp = false`; nic nie jest klonowane ani pobierane na dysk. `updateMode` i `partialClone` nie mają znaczenia.
+- Wykrywanie zmian: `git ls-remote --heads <url>` i porównanie z `state.remoteHeads` (jak w 5.3.1–5.3.2).
+- Szczegóły zmian: `compare` API (4.3); `status == "diverged"` / `"behind"` → `force_pushed`. Bez tokena samo ostrzeżenie o zmianie SHA bez szczegółów.
+- Śledzenie PR działa tak samo jak w trybie `clone` (4.4).
+- Przejście `watch` → `clone` w edycji repozytorium wymaga wyboru folderu i przeprowadza klonowanie wg 5.2.
+
+---
+
+## 6. Harmonogram
+
+### 6.1. Zasady
+- Jeden tick co 15 s (nie osobne timery na repozytorium). Wybiera repozytoria z `nextCheckAt <= now`, najpierw wg priorytetu, potem wg zaległości.
+- Maks. `maxConcurrency` równoległych zadań (domyślnie 3, zakres 1–6).
+- Bazowe interwały wg priorytetu (ustawienia, min. 60 s): `high` 300 s, `normal` 1800 s, `low` 21600 s.
+- `nextCheckAt = now + interwał × mnożnik ± 10% jitter`.
+- Mnożnik adaptacyjny: po 5 kolejnych cyklach bez zmian rośnie ×1,5 do maks. ×4; reset do ×1 po wykryciu zmiany.
+- `sync_now(repoId)` ignoruje `nextCheckAt`, ale nie omija wstrzymania z powodu limitu API ani limitu równoległości. `sync_now(None)` kolejkuje wszystkie, nie uruchamia ich naraz.
+- Po uśpieniu komputera zaległe repozytoria są obsługiwane stopniowo (limit równoległości).
+
+### 6.2. Błędy
+- Backoff per repozytorium: po kolejnych błędach 1, 2, 4, … do 60 min (`consecutiveErrors`). Po 3 błędach status repozytorium `error`.
+- `auth_required` oraz `not_found`: wstrzymaj repozytorium do ręcznej interwencji (`lastSyncStatus` = odpowiedni kod, bez ponawiania w pętli), `not_found` zgłoś raz jako zdarzenie `repo_unavailable`.
+- Brak sieci: jeśli 3 kolejne zadania z rzędu zakończą się błędem `network`, ustaw globalny status `offline`, wstrzymaj scheduler i sprawdzaj połączenie co 30 s; po powrocie sieci wznów.
+
+### 6.3. Status globalny
+`app://sync-status`: `idle` | `syncing` | `error` | `offline` | `rate_limited` (z opcjonalnym `resetAt`).
+
+### 6.4. Przeniesione/usunięte repozytorium
+Przy przekierowaniu (zmiana nazwy) dopisz ostrzeżenie do logu z nową nazwą. Nie zmieniaj konfiguracji samodzielnie.
+
+---
+
+## 7. Kontrakty danych (katalog `app_config_dir`)
+
+### 7.1. `config.json`
+```json
+{
+  "schemaVersion": 1,
+  "closeBehavior": "ask",
+  "authMode": "auto",
+  "autostart": false,
+  "maxConcurrency": 3,
+  "intervals": { "high": 300, "normal": 1800, "low": 21600 },
+  "defaultMode": "clone",
+  "defaultUpdateMode": "ff-safe",
+  "notifications": { "batchWindowSeconds": 20 },
+  "repositories": [
+    {
+      "id": "uuid-v4",
+      "owner": "xcl-dev",
+      "repo": "xcl",
+      "url": "https://github.com/xcl-dev/xcl.git",
+      "mode": "clone",
+      "localPath": "C:\\repos\\xcl",
+      "partialClone": false,
+      "managedByApp": true,
+      "branchesMode": "selected",
+      "selectedBranches": ["main"],
+      "updateMode": "ff-safe",
+      "priority": "normal",
+      "trackPullRequests": true,
+      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false },
+      "muted": false,
+      "enabled": true
+    }
+  ]
+}
+```
+Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny) lub `"manual"`. `mode`: `"clone"` (domyślny) lub `"watch"` (opcjonalny, §5.6). Dla `clone` pole `localPath` jest wymagane.
+
+### 7.2. `state.json`
+```json
+{
+  "schemaVersion": 1,
+  "repos": {
+    "uuid-v4": {
+      "baselineDone": true,
+      "lastCheckedAt": "2026-11-24T22:00:00Z",
+      "nextCheckAt": "2026-11-24T22:30:00Z",
+      "lastSyncStatus": "ok",
+      "lastError": null,
+      "consecutiveErrors": 0,
+      "unchangedStreak": 2,
+      "remoteHeads": { "main": "a1b2c3d4e5f6" },
+      "etags": { "pulls": "W/\"def456\"" },
+      "pullsCursor": "2026-11-24T21:55:00Z",
+      "knownPrs": {
+        "123": { "status": "open", "headSha": "abc1234", "updatedAt": "2026-11-24T21:55:00Z", "title": "Fix crash" }
+      }
+    }
+  }
+}
+```
+`lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused`.
+
+### 7.3. `events.json`
+Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj przy zapisie).
+
+### 7.4. Zasady zapisu
+- Jeden właściciel zapisu za mutexem. Zapis atomowy: do pliku tymczasowego w tym samym katalogu, potem rename.
+- Uszkodzony plik przy odczycie: zmień nazwę na `<plik>.corrupt-<timestamp>`, zacznij od wartości domyślnych i pokaż ostrzeżenie. Nie nadpisuj cicho.
+- Pole `schemaVersion` służy do przyszłych migracji.
+
+---
+
+## 8. Komendy Tauri (`invoke`) i zdarzenia (`listen`)
+
+### 8.1. Komendy
+- `get_config() -> AppConfig`, `save_config(config) -> Result<(), String>` (aktualizuje scheduler).
+- `check_git_available() -> { available: bool, version: Option<String> }`.
+- `verify_github_connection() -> AuthStatus` — `{ connected, source: "gh_cli" | "manual" | "none", username, rateLimitRemaining, rateLimitReset, error }`.
+- `set_manual_token(token: String) -> Result<(), String>`, `clear_manual_token() -> Result<(), String>`.
+- `fetch_remote_branches(repoUrl: String) -> Result<Vec<String>, String>` — przez `git ls-remote --heads`.
+- `validate_local_path(path: String, url: String) -> PathCheck` (sekcja 5.2).
+- `add_repository(input: NewRepoInput) -> Result<RepoConfig, String>` — domyślnie klonowanie/podpięcie (`mode: "clone"`), długie, w tle, postęp przez `app://log-entry`; `cancel_clone(repoId)`.
+- `update_repository(repoId, patch) -> Result<RepoConfig, String>`.
+- `remove_repository(repoId, deleteFiles: bool) -> Result<(), String>`.
+- `sync_now(repoId: Option<String>) -> Result<(), String>`.
+- `get_repo_details(repoId) -> Result<RepoDetails, String>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
+- `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>`.
+- `handle_close_action(action: "tray" | "exit", remember: bool) -> Result<(), String>`.
+
+### 8.2. Zdarzenia (`app.emit`)
+- `app://close-requested` — modal zamykania.
+- `app://sync-status` — `idle` | `syncing` | `error` | `offline` | `rate_limited`.
+- `app://repo-activity` — tablica `RepoEvent` z jednego flush `EventBatcher`.
+- `app://repo-state-changed` — `{ repoId }`, odświeżenie listy/szczegółów.
+- `app://log-entry` — pojedynczy wpis logu (zdarzenia, ostrzeżenia, postęp klonowania).
+
+---
+
+## 9. Bezpieczeństwo i odporność (lista kontrolna)
+- Brak tokenów w plikach, logach i `DEVLOG.md`; redakcja `Authorization` i URL-i z poświadczeniami.
+- Wyłącznie żądania GET/HEAD do GitHuba.
+- Walidacja `owner`/`repo`/URL/ścieżek; brak argumentów zaczynających się od `-`; tablice argumentów zamiast powłoki.
+- Usuwanie plików tylko dla `managedByApp` (sekcja 5.5).
+- Zapis atomowy konfiguracji i stanu; obsługa uszkodzonych plików.
+- Timeouty i zabijanie zawieszonych procesów `git`; brak interaktywnych promptów.
+- Aktualizacja lokalna nigdy nie narusza pracy użytkownika (sekcja 5.4).
+- Pierwsza synchronizacja repozytorium nie generuje powiadomień.

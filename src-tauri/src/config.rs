@@ -1,0 +1,399 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const SCHEMA_VERSION: u64 = 1;
+const SAVE_ERROR: &str =
+    "Nie udało się zapisać konfiguracji. Sprawdź uprawnienia i wolne miejsce na dysku.";
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseBehavior {
+    #[default]
+    Ask,
+    Tray,
+    Exit,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    Tray,
+    Exit,
+}
+
+impl From<CloseAction> for CloseBehavior {
+    fn from(action: CloseAction) -> Self {
+        match action {
+            CloseAction::Tray => Self::Tray,
+            CloseAction::Exit => Self::Exit,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AuthMode {
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RepoMode {
+    Clone,
+    Watch,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum UpdateMode {
+    FfSafe,
+    FetchOnly,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum BranchesMode {
+    Selected,
+    All,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Priority {
+    High,
+    Normal,
+    Low,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Intervals {
+    high: u32,
+    normal: u32,
+    low: u32,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Notifications {
+    batch_window_seconds: u32,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RepoNotify {
+    commits: bool,
+    pull_requests: bool,
+    force_push: bool,
+    branches: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RepoConfig {
+    id: String,
+    owner: String,
+    repo: String,
+    url: String,
+    mode: RepoMode,
+    local_path: Option<PathBuf>,
+    partial_clone: bool,
+    managed_by_app: bool,
+    branches_mode: BranchesMode,
+    selected_branches: Vec<String>,
+    update_mode: UpdateMode,
+    priority: Priority,
+    track_pull_requests: bool,
+    notify: RepoNotify,
+    muted: bool,
+    enabled: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppConfig {
+    schema_version: u64,
+    pub close_behavior: CloseBehavior,
+    auth_mode: AuthMode,
+    autostart: bool,
+    max_concurrency: u8,
+    intervals: Intervals,
+    default_mode: RepoMode,
+    default_update_mode: UpdateMode,
+    notifications: Notifications,
+    repositories: Vec<RepoConfig>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            close_behavior: CloseBehavior::Ask,
+            auth_mode: AuthMode::Auto,
+            autostart: false,
+            max_concurrency: 3,
+            intervals: Intervals {
+                high: 300,
+                normal: 1800,
+                low: 21600,
+            },
+            default_mode: RepoMode::Clone,
+            default_update_mode: UpdateMode::FfSafe,
+            notifications: Notifications {
+                batch_window_seconds: 20,
+            },
+            repositories: Vec::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err("Nieobsługiwana wersja konfiguracji.");
+        }
+        if !(1..=6).contains(&self.max_concurrency) {
+            return Err("Limit równoległości musi wynosić od 1 do 6.");
+        }
+        if [
+            self.intervals.high,
+            self.intervals.normal,
+            self.intervals.low,
+        ]
+        .iter()
+        .any(|&seconds| seconds < 60)
+        {
+            return Err("Interwały muszą wynosić co najmniej 60 sekund.");
+        }
+        for repo in &self.repositories {
+            let valid_name = |name: &str| {
+                !name.is_empty()
+                    && !name.starts_with('-')
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            };
+            let slug = format!("{}/{}", repo.owner, repo.repo);
+            let https = format!("https://github.com/{slug}");
+            if !valid_name(&repo.owner)
+                || !valid_name(&repo.repo)
+                || !(repo.url.eq_ignore_ascii_case(&https)
+                    || repo.url.eq_ignore_ascii_case(&format!("{https}.git"))
+                    || repo
+                        .url
+                        .eq_ignore_ascii_case(&format!("git@github.com:{slug}.git")))
+            {
+                return Err("Konfiguracja zawiera nieprawidłowy adres repozytorium GitHub.");
+            }
+            match (repo.mode, &repo.local_path) {
+                (RepoMode::Clone, Some(path)) if !path.as_os_str().is_empty() => {}
+                (RepoMode::Watch, None) if !repo.managed_by_app => {}
+                _ => return Err("Ścieżka lokalna nie pasuje do trybu repozytorium."),
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct ConfigStore {
+    path: PathBuf,
+    config: Mutex<AppConfig>,
+    warning: Option<String>,
+    writable: bool,
+}
+
+impl ConfigStore {
+    pub fn open(directory: PathBuf) -> Self {
+        let path = directory.join("config.json");
+        let (config, warning, writable) = load(&path);
+        Self {
+            path,
+            config: Mutex::new(config),
+            warning,
+            writable,
+        }
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    pub fn get(&self) -> AppConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    pub fn close_behavior(&self) -> CloseBehavior {
+        self.config.lock().unwrap().close_behavior
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<(), String> {
+        if !self.writable {
+            return Err(
+                "Zapis konfiguracji jest zablokowany. Sprawdź ostrzeżenie w oknie aplikacji."
+                    .into(),
+            );
+        }
+        let mut current = self.config.lock().unwrap();
+        let mut next = current.clone();
+        change(&mut next);
+        next.validate()?;
+        persist(&self.path, &next).map_err(|_| SAVE_ERROR)?;
+        *current = next;
+        Ok(())
+    }
+}
+
+fn load(path: &Path) -> (AppConfig, Option<String>, bool) {
+    let blocked = |message: &str| (AppConfig::default(), Some(message.into()), false);
+    let unreadable =
+        "Nie można odczytać config.json. Użyto wartości domyślnych i zablokowano zapis.";
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return (AppConfig::default(), None, true);
+        }
+        Err(_) => return blocked(unreadable),
+    };
+    // Odczyt kończy się przed próbą zmiany nazwy pliku w Windows.
+    match serde_json::from_reader::<_, serde_json::Value>(BufReader::new(file)) {
+        Ok(document) => {
+            if document["schemaVersion"]
+                .as_u64()
+                .is_some_and(|version| version != SCHEMA_VERSION)
+            {
+                return blocked("Nieobsługiwana wersja config.json. Użyto wartości domyślnych i nie zmieniono pliku.");
+            }
+            if let Ok(config) = serde_json::from_value::<AppConfig>(document) {
+                if config.validate().is_ok() {
+                    return (config, None, true);
+                }
+            }
+        }
+        Err(error) if error.is_io() => return blocked(unreadable),
+        Err(_) => {}
+    }
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let backup = format!("config.json.corrupt-{timestamp}");
+    match fs::rename(path, path.with_file_name(&backup)) {
+        Ok(()) => (AppConfig::default(), Some(format!("Uszkodzona konfiguracja została zachowana jako {backup}. Wczytano wartości domyślne.")), true),
+        Err(_) => blocked("Konfiguracja jest uszkodzona. Nie udało się zachować kopii, więc zapis jest zablokowany."),
+    }
+}
+
+fn persist(path: &Path, config: &AppConfig) -> io::Result<()> {
+    let directory = path.parent().expect("config.json has a parent directory");
+    fs::create_dir_all(directory)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix("config.json.tmp-")
+        .tempfile_in(directory)?;
+    serde_json::to_writer_pretty(temp.as_file_mut(), config)?;
+    temp.write_all(b"\n")?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sandbox() -> tempfile::TempDir {
+        tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap()
+    }
+
+    #[test]
+    fn defaults_and_atomic_replacement_survive_restart() {
+        let directory = sandbox();
+        let store = ConfigStore::open(directory.path().into());
+        assert_eq!(store.close_behavior(), CloseBehavior::Ask);
+        assert!(store.warning().is_none());
+        for close in [CloseBehavior::Tray, CloseBehavior::Exit] {
+            store
+                .update(|config| config.close_behavior = close)
+                .unwrap();
+            assert_eq!(
+                ConfigStore::open(directory.path().into()).close_behavior(),
+                close
+            );
+        }
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn sample_config_preserves_repo_fields() {
+        let directory = sandbox();
+        let path = directory.path().join("config.json");
+        let sample = include_bytes!("../../repos.example.json");
+        fs::write(&path, sample).unwrap();
+        let store = ConfigStore::open(directory.path().into());
+        assert!(store.warning().is_none());
+        store
+            .update(|config| config.close_behavior = CloseBehavior::Tray)
+            .unwrap();
+        let mut expected: serde_json::Value = serde_json::from_slice(sample).unwrap();
+        expected["closeBehavior"] = "tray".into();
+        let saved: serde_json::Value = serde_json::from_reader(File::open(path).unwrap()).unwrap();
+        assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn damaged_file_is_preserved_and_reported() {
+        for damages in [b"{ not json".as_slice(), b"{\"schemaVersion\":1}"] {
+            let directory = sandbox();
+            let path = directory.path().join("config.json");
+            fs::write(&path, damages).unwrap();
+            let store = ConfigStore::open(directory.path().into());
+            assert_eq!(store.close_behavior(), CloseBehavior::Ask);
+            assert!(store.warning().unwrap().contains("config.json.corrupt-"));
+            assert!(!path.exists());
+            let backup = fs::read_dir(directory.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(fs::read(backup.path()).unwrap(), damages);
+            store
+                .update(|config| config.close_behavior = CloseBehavior::Exit)
+                .unwrap();
+            assert_eq!(fs::read(backup.path()).unwrap(), damages);
+        }
+    }
+
+    #[test]
+    fn newer_schema_is_not_overwritten() {
+        let directory = sandbox();
+        let path = directory.path().join("config.json");
+        let newer = br#"{"schemaVersion":2}"#;
+        fs::write(&path, newer).unwrap();
+        let store = ConfigStore::open(directory.path().into());
+        assert!(store.warning().is_some());
+        assert!(store
+            .update(|config| config.close_behavior = CloseBehavior::Tray)
+            .is_err());
+        assert_eq!(fs::read(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn failed_save_does_not_change_in_memory_config() {
+        let directory = sandbox();
+        let path = directory.path().join("config.json");
+        let store = ConfigStore::open(directory.path().into());
+        fs::create_dir(path).unwrap();
+        assert!(store
+            .update(|config| config.close_behavior = CloseBehavior::Exit)
+            .is_err());
+        assert_eq!(store.close_behavior(), CloseBehavior::Ask);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+}
