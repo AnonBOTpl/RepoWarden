@@ -81,7 +81,7 @@ pub struct GitStatus {
     version: Option<String>,
 }
 
-fn executable(name: &str) -> Option<PathBuf> {
+pub fn executable(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     env::split_paths(&path)
         .filter(|dir| dir.is_absolute())

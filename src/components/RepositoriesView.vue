@@ -1,0 +1,193 @@
+<script setup lang="ts">
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { GitBranch, Plus } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { errorMessage, t, type Message } from '../i18n'
+import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
+import RepositoryEditor from './RepositoryEditor.vue'
+import RepositoryRemoval from './RepositoryRemoval.vue'
+
+const emit = defineEmits<{ busyChange: [busy: boolean] }>()
+const pageSize = 20
+const title = ref<HTMLElement | null>(null)
+const repositories = shallowRef<RepoConfig[] | null>(null)
+const defaultUpdateMode = ref<UpdateMode>('ff-safe')
+const loading = ref(true)
+const loadError = ref<Message | null>(null)
+const actionError = ref<Message | null>(null)
+const toggling = ref(false)
+const query = ref('')
+const order = ref<'name' | 'priority'>('name')
+const page = ref(1)
+const modal = shallowRef<{ kind: 'editor'; repo: RepoConfig | null } | { kind: 'remove'; repo: RepoConfig } | null>(null)
+const compareName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
+let unlisten: UnlistenFn | undefined
+let readVersion = 0
+let disposed = false
+
+const matching = computed(() => {
+  const filter = query.value.trim().toLowerCase()
+  return (repositories.value ?? [])
+    .filter((repo) => repositoryName(repo).toLowerCase().includes(filter))
+    .sort((a, b) => {
+      const rank = order.value === 'priority' ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority) : 0
+      return rank || compareName(a.repo, b.repo) || compareName(a.owner, b.owner)
+    })
+})
+const pageCount = computed(() => Math.max(1, Math.ceil(matching.value.length / pageSize)))
+const visible = computed(() => matching.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+
+watch([query, order], () => { page.value = 1 })
+watch(pageCount, (count) => { page.value = Math.min(page.value, count) })
+
+async function refresh() {
+  if (disposed) return
+  const request = ++readVersion
+  loading.value = true
+  loadError.value = null
+  try {
+    const config = await invoke<{ repositories: RepoConfig[]; defaultUpdateMode: UpdateMode }>('get_config')
+    if (request !== readVersion) return
+    repositories.value = config.repositories
+    defaultUpdateMode.value = config.defaultUpdateMode
+  } catch (reason) {
+    if (request === readVersion) loadError.value = errorMessage(reason, 'repos.load_error')
+  } finally {
+    if (request === readVersion) loading.value = false
+  }
+}
+
+onMounted(async () => {
+  try {
+    const stop = await listen('app://repo-state-changed', () => { void refresh() })
+    if (disposed) stop()
+    else unlisten = stop
+  } catch {
+    // Initial loading and post-action refresh still work without the event listener.
+  }
+  void refresh()
+})
+
+onUnmounted(() => {
+  disposed = true
+  readVersion++
+  unlisten?.()
+})
+
+function saved(repo: RepoConfig) {
+  const snapshot = repositories.value ?? []
+  repositories.value = snapshot.some(({ id }) => id === repo.id)
+    ? snapshot.map((current) => current.id === repo.id ? repo : current)
+    : [...snapshot, repo]
+  void refresh()
+}
+
+function removed(repoId: string) {
+  repositories.value = (repositories.value ?? []).filter(({ id }) => id !== repoId)
+  void refresh()
+}
+
+function closeModal() {
+  modal.value = null
+  // Native dialogs restore the opener unless its row was removed or re-sorted off the page.
+  if (document.activeElement === document.body) title.value?.focus()
+}
+
+async function toggle(repo: RepoConfig) {
+  if (toggling.value) return
+  toggling.value = true
+  emit('busyChange', true)
+  actionError.value = null
+  try {
+    saved(await updateRepository(repo.id, { enabled: !repo.enabled }))
+  } catch (reason) {
+    actionError.value = errorMessage(reason, 'repos.toggle_error')
+  } finally {
+    toggling.value = false
+    emit('busyChange', false)
+  }
+}
+</script>
+
+<template>
+  <section class="repos-view" aria-labelledby="repos-title">
+    <header class="repos-header">
+      <div>
+        <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
+        <p>{{ t('welcome.description') }}</p>
+      </div>
+      <button type="button" class="repo-button repo-primary" :disabled="!repositories || toggling" @click="modal = { kind: 'editor', repo: null }">
+        <Plus :size="18" aria-hidden="true" />{{ t('repos.add') }}
+      </button>
+    </header>
+
+    <div v-if="loadError" class="repo-inline-actions">
+      <p class="dialog-error" role="alert">{{ t(loadError) }}</p>
+      <button type="button" class="repo-button" @click="refresh">{{ t('repos.retry') }}</button>
+    </div>
+    <p v-if="actionError" class="dialog-error" role="alert">{{ t(actionError) }}</p>
+    <p v-if="loading && !repositories" role="status">{{ t('repos.loading') }}</p>
+
+    <template v-if="repositories">
+      <div v-if="repositories.length" class="repo-controls">
+        <label>
+          {{ t('repos.search') }}
+          <input v-model="query" class="repo-input" type="search" />
+        </label>
+        <label>
+          {{ t('repos.sort') }}
+          <select v-model="order" class="repo-input">
+            <option value="name">{{ t('repos.sort_name') }}</option>
+            <option value="priority">{{ t('repos.priority') }}</option>
+          </select>
+        </label>
+      </div>
+      <div v-if="!repositories.length" class="repos-empty">
+        <div class="feature-icon"><GitBranch :size="24" aria-hidden="true" /></div>
+        <p>{{ t('repos.empty') }}</p>
+      </div>
+      <p v-else-if="!visible.length" role="status">{{ t('repos.no_results') }}</p>
+      <ul v-else class="repo-list">
+        <li v-for="repo in visible" :key="repo.id" class="repo-row">
+          <div class="repo-info">
+            <h2>{{ repositoryName(repo) }}</h2>
+            <p>{{ repo.localPath ?? t('repos.mode_watch') }}</p>
+            <p>{{ t('repos.summary', { priority: t(`repos.priority_${repo.priority}`), state: t(repo.enabled ? 'repos.enabled' : 'repos.disabled') }) }}</p>
+          </div>
+          <div class="repo-inline-actions">
+            <button type="button" class="repo-button" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
+            <button type="button" class="repo-button" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
+            <button type="button" class="repo-button" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>
+          </div>
+        </li>
+      </ul>
+      <nav v-if="pageCount > 1" class="repo-pagination" :aria-label="t('repos.pages')">
+        <button type="button" class="repo-button" :disabled="page === 1" @click="page--">{{ t('repos.previous') }}</button>
+        <p role="status">{{ t('repos.page', { page, total: pageCount }) }}</p>
+        <button type="button" class="repo-button" :disabled="page === pageCount" @click="page++">{{ t('repos.next') }}</button>
+      </nav>
+    </template>
+
+    <RepositoryEditor v-if="modal?.kind === 'editor'" :repository="modal.repo" :default-update-mode="defaultUpdateMode" @saved="saved" @close="closeModal" />
+    <RepositoryRemoval v-else-if="modal?.kind === 'remove'" :repository="modal.repo" @removed="removed" @close="closeModal" />
+  </section>
+</template>
+
+<style scoped>
+.repos-view { grid-row: 2; width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
+.repos-header, .repo-row, .repo-controls, .repo-pagination { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.repos-header, .repo-row { justify-content: space-between; }
+.repo-controls { margin-top: 20px; }
+.repo-controls label { display: grid; gap: 5px; min-width: 0; }
+.repo-controls label:first-child { flex: 1 1 200px; }
+.repo-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.repo-row, .repos-empty { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.repo-info { flex: 1 1 250px; min-width: 0; }
+.repo-info h2 { margin: 0; font-size: 16px; }
+.repo-info p { margin: 3px 0 0; font-size: .9rem; }
+.repo-info { overflow-wrap: anywhere; }
+.repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
+.repo-pagination { justify-content: flex-end; margin-top: 12px; }
+.repo-pagination p { margin: 0; }
+</style>

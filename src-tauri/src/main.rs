@@ -2,7 +2,15 @@
 
 mod auth;
 mod config;
+mod git;
 mod i18n;
+mod repo_paths;
+mod repositories;
+
+use repositories::{
+    add_repository, cancel_clone, fetch_remote_branches, pick_repository_folder, remove_repository,
+    update_repository, validate_local_path, RepoOperations,
+};
 
 use auth::{check_git_available, clear_manual_token, set_manual_token, verify_github_connection};
 use auto_launch::{AutoLaunch, WindowsEnableMode};
@@ -78,6 +86,7 @@ fn save_config(
     let save = || {
         store.update(|current| {
             config.language.clone_from(&current.language);
+            config.repositories.clone_from(&current.repositories);
             *current = config;
         })
     };
@@ -103,19 +112,30 @@ fn handle_close_action(
     action: CloseAction,
     remember: bool,
 ) -> Result<(), Message> {
-    if remember {
-        store.update(|config| config.close_behavior = action.into())?;
-    }
-    match action {
-        CloseAction::Tray => app
-            .get_webview_window(MAIN)
-            .ok_or(HIDE_ERROR)?
-            .hide()
-            .map_err(|_| HIDE_ERROR.into()),
-        CloseAction::Exit => {
-            app.exit(0);
-            Ok(())
+    let save_choice = || -> Result<(), Message> {
+        if remember {
+            store.update(|config| config.close_behavior = action.into())?;
         }
+        Ok(())
+    };
+    match action {
+        CloseAction::Tray => {
+            save_choice()?;
+            app.get_webview_window(MAIN)
+                .ok_or(HIDE_ERROR)?
+                .hide()
+                .map_err(|_| HIDE_ERROR.into())
+        }
+        CloseAction::Exit => app
+            .state::<RepoOperations>()
+            .request_exit(&app, save_choice),
+    }
+}
+
+fn exit_when_idle(app: &AppHandle) {
+    if let Err(message) = app.state::<RepoOperations>().request_exit(app, || Ok(())) {
+        show_main(app);
+        warn(app, &message);
     }
 }
 
@@ -217,7 +237,7 @@ fn create_tray(app: &AppHandle, locale: &str) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
-            "exit" => app.exit(0),
+            "exit" => exit_when_idle(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -256,6 +276,7 @@ fn main() {
                     .show();
             }
             app.manage(config);
+            app.manage(RepoOperations::default());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -274,7 +295,7 @@ fn main() {
                             warn(app, &HIDE_ERROR.into());
                         }
                     }
-                    CloseBehavior::Exit => app.exit(0),
+                    CloseBehavior::Exit => exit_when_idle(app),
                 }
             }
         })
@@ -287,7 +308,14 @@ fn main() {
             verify_github_connection,
             set_manual_token,
             clear_manual_token,
-            handle_close_action
+            handle_close_action,
+            fetch_remote_branches,
+            validate_local_path,
+            pick_repository_folder,
+            add_repository,
+            update_repository,
+            remove_repository,
+            cancel_clone
         ])
         .run(tauri::generate_context!())
         .expect("Could not start the Tauri runtime");

@@ -116,6 +116,24 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .dialog-actions .primary-button:not(:disabled):hover { background: #b8e6d1; }
 .dialog-actions .primary-button:focus-visible { outline-color: #14241d; }
 
+.repo-dialog { max-height: calc(100vh - 32px); overflow: auto; }
+.repo-dialog fieldset { min-width: 0; }
+.repo-form { margin-top: 16px; }
+.repo-form label { display: grid; gap: 5px; min-width: 0; }
+.repo-form .checkbox { display: flex; align-items: baseline; gap: 8px; }
+.repo-form .checkbox input { margin: 0; accent-color: var(--accent); }
+.repo-form input:not([type='checkbox']), .repo-form select { width: 100%; }
+.repo-input, .repo-button, .repo-form fieldset input:not([type='checkbox']), .repo-form select, .repo-form fieldset button {
+  min-height: 36px; min-width: 0; padding: 7px 9px; border: 1px solid var(--line);
+  border-radius: 7px; background: #27292e; color: inherit; font: inherit;
+}
+.repo-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.repo-inline-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repo-button:not(:disabled):hover, .repo-form fieldset button:not(:disabled):hover { filter: brightness(1.18); }
+.repo-button:disabled, .repo-form fieldset button:disabled { opacity: .6; }
+.repo-primary { background: var(--accent); color: #14241d; font-weight: 600; }
+.repo-primary:focus-visible { outline-color: #14241d; }
+
 .settings-view { grid-row: 2; width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
 .settings-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; margin-top: 16px; }
 .settings-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }

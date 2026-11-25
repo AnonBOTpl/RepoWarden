@@ -79,7 +79,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 2. Ręczny token: przechowywany w Windows Credential Manager przez crate `keyring` (service `RepoWarden`, user `github-token`). Komendy `set_manual_token` / `clear_manual_token`. **Nigdy** w `config.json`.
 3. Brak tokena: działają operacje gita (klonowanie, aktualizacja, wykrywanie zmian); śledzenie PR wyłączone, UI pokazuje ostrzeżenie.
 - Token trzymaj w pamięci tylko tak długo, jak potrzeba; nie loguj go; w logach i komunikatach błędów redaguj nagłówek `Authorization` oraz URL-e w formie `https://user:secret@host`.
-- **Wyłącznie metody GET/HEAD.** Wrapper nad `reqwest` ma odrzucać każdą inną metodę.
+- **GitHub REST API: wyłącznie GET/HEAD.** Wrapper nad `reqwest` odrzuca każdą inną metodę. Odczytowy transport Git przez HTTPS może używać POST wyłącznie do `git-upload-pack` (np. przy `git clone` i `git fetch`). `git push` pozostaje zabroniony.
 
 ### 4.2. Nagłówki
 `User-Agent: RepoWarden`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Authorization: Bearer <token>` (gdy jest).
@@ -121,7 +121,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 - Środowisko: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `LC_ALL=C`. Timeouty: `ls-remote` 60 s, `fetch` 300 s, `clone` 30 min (z możliwością anulowania). Po timeoucie zabij proces.
 - Walidacja wejścia: `owner`/`repo` pasują do `^[A-Za-z0-9._-]+$`; URL musi być `https://github.com/owner/repo(.git)` (lub `git@github.com:owner/repo.git`); żaden argument nie zaczyna się od `-`; przed ścieżkami i URL-ami używaj `--`.
 - Zawsze `--no-recurse-submodules`. Nigdy nie uruchamiaj niczego z zawartości repozytorium.
-- Mapowanie błędów gita na kody: `auth_required`, `not_found`, `network`, `timeout`, `dubious_ownership` (błąd `safe.directory`), `git_missing`, `other`. W UI komunikat w wybranym języku, w logu kod i parametry oraz przycięty i zredagowany stderr w oryginalnym języku.
+- Mapowanie błędów gita na kody: `auth_required`, `not_found`, `network`, `timeout`, `dubious_ownership` (błąd `safe.directory`), `git_missing`, `other`. W UI komunikat w wybranym języku. Operacje formularza zwracają tylko kod i bezpieczne parametry; log synchronizacji może dodatkowo zawierać przycięty i zredagowany stderr w oryginalnym języku.
 
 ### 5.2. Dodawanie repozytorium (domyślnie `mode: "clone"`)
 `NewRepoInput.mode` domyślnie `"clone"`; `localPath` jest wymagany. `validate_local_path(path, url)` zwraca stan: `missing`, `empty`, `matching_repo`, `other_repo`, `non_empty_no_git`.
@@ -158,7 +158,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 
 ### 5.5. Usuwanie repozytorium
 - Usunięcie z obserwowania nie dotyka dysku.
-- `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Na Windows przed `remove_dir_all` zdejmij atrybut „tylko do odczytu” z plików w `.git`.
+- `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Backend dodatkowo sprawdza znacznik utworzenia klonu z identyfikatorem repozytorium, ścieżką i tożsamością katalogu oraz odrzuca dowiązania w ścieżce. Na Windows przed `remove_dir_all` zdejmij atrybut „tylko do odczytu” z plików w `.git` bez zmiany atrybutów plików mających twarde dowiązania.
 
 ### 5.6. Tryb opcjonalny `watch` (bez kopii na dysku)
 Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekcji „Zaawansowane” formularza repozytorium (formularz zawsze startuje z `clone`).
@@ -276,9 +276,9 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - `verify_github_connection() -> Result<AuthStatus, Message>` — `{ connected, source: "gh_cli" | "manual" | "none", username, rateLimitRemaining, rateLimitReset, error }`.
 - `set_manual_token(token: String) -> Result<(), Message>`, `clear_manual_token() -> Result<(), Message>`.
 - `fetch_remote_branches(repoUrl: String) -> Result<Vec<String>, Message>` — przez `git ls-remote --heads`.
-- `validate_local_path(path: String, url: String) -> PathCheck` (sekcja 5.2).
-- `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — domyślnie klonowanie/podpięcie (`mode: "clone"`), długie, w tle, postęp przez `app://log-entry`; `cancel_clone(repoId)`.
-- `update_repository(repoId, patch) -> Result<RepoConfig, Message>`.
+- `validate_local_path(path: String, url: String) -> Result<PathCheck, Message>` (sekcja 5.2), `pick_repository_folder() -> Result<Option<String>, Message>` (natywny dialog).
+- `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — `input.id` to UUID v4 generowany przed wysłaniem przez formularz, aby można było wywołać `cancel_clone(repoId)` przed otrzymaniem wyniku. Domyślnie klonuje lub podpina (`mode: "clone"`) w tle. Postęp: `app://log-entry` z `repoId`, `level: "info"` i kodem `git.clone_started` lub `git.clone_finished`.
+- `update_repository(repoId, patch) -> Result<RepoConfig, Message>` — `patch` zawiera tylko edytowalne pola wejścia; nie przyjmuje `id`, `owner`, `repo` ani `managedByApp`. Zmiana ścieżki lub trybu nie usuwa poprzednich plików. `cancel_clone(repoId)` anuluje aktywne dodanie lub edycję do momentu publikacji klonu i zapisu konfiguracji.
 - `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.
 - `sync_now(repoId: Option<String>) -> Result<(), Message>`.
 - `get_repo_details(repoId) -> Result<RepoDetails, Message>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
@@ -297,7 +297,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 
 ## 9. Bezpieczeństwo i odporność (lista kontrolna)
 - Brak tokenów w plikach, logach i `DEVLOG.md`; redakcja `Authorization` i URL-i z poświadczeniami.
-- Wyłącznie żądania GET/HEAD do GitHuba.
+- GitHub REST API: wyłącznie GET/HEAD. Odczytowy transport Git przez HTTPS może używać POST wyłącznie do `git-upload-pack`. Zakaz `git push`.
 - Walidacja `owner`/`repo`/URL/ścieżek; brak argumentów zaczynających się od `-`; tablice argumentów zamiast powłoki.
 - Usuwanie plików tylko dla `managedByApp` (sekcja 5.5).
 - Zapis atomowy konfiguracji i stanu; obsługa uszkodzonych plików.

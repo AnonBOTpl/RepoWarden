@@ -33,7 +33,7 @@
 - Dostarczaj kompletne, spójne pliki bez pomijania fragmentów kodu placeholderami.
 - Nie zapisuj ani nie loguj tokenów GitHuba w jawnej formie: w kodzie, logach aplikacji, plikach konfiguracyjnych, `DEVLOG.md` ani komunikatach commitów.
 - Dbaj o niską złożoność komponentów UI i spójny ciemny styl zgodny z `PLAN.md`.
-- Aplikacja wykonuje wobec GitHuba wyłącznie żądania odczytu (GET/HEAD).
+- GitHub REST API: wyłącznie `GET`/`HEAD`. Odczytowy transport Git przez HTTPS może używać `POST` wyłącznie do `git-upload-pack`. `git push` jest zabroniony.
 
 ## 7. Testowanie i operacje na dysku
 - Testuj na repozytoriach z `repos.example.json` i na katalogach tymczasowych lub testowych wewnątrz projektu.

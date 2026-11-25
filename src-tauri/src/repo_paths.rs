@@ -1,0 +1,460 @@
+use crate::{
+    git::{self, Remote},
+    i18n::Message,
+};
+use serde::Serialize;
+use std::{
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
+use tokio::sync::watch;
+
+const ACCESS: &str = "error.repo_path_access";
+const INVALID: &str = "error.repo_path_invalid";
+const UNSAFE: &str = "error.repo_path_unsafe";
+const OWNER_FILE: &str = "repowarden-owner";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathCheck {
+    Missing,
+    Empty,
+    MatchingRepo,
+    OtherRepo,
+    NonEmptyNoGit,
+}
+
+fn reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn safe_component(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !name.is_empty()
+        && !name.eq_ignore_ascii_case(".git")
+        && !name.ends_with(['.', ' '])
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || "<>:\"|?*".contains(ch))
+        && !["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|n| {
+                [
+                    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³",
+                ]
+                .contains(&n)
+            })
+        })
+}
+
+pub fn normalize(path: &Path) -> Result<PathBuf, Message> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(INVALID.into());
+    }
+    let mut cursor = PathBuf::new();
+    let mut missing = false;
+    for component in path.components() {
+        match component {
+            #[cfg(windows)]
+            Component::Prefix(p)
+                if !matches!(
+                    p.kind(),
+                    std::path::Prefix::Disk(_) | std::path::Prefix::UNC(_, _)
+                ) =>
+            {
+                return Err(INVALID.into())
+            }
+            Component::Prefix(_) => {
+                cursor.push(component);
+                continue;
+            }
+            Component::RootDir => {}
+            Component::Normal(name) if name.to_str().is_some_and(safe_component) => {}
+            _ => return Err(INVALID.into()),
+        }
+        cursor.push(component);
+        if missing {
+            continue;
+        }
+        match fs::symlink_metadata(&cursor) {
+            Ok(metadata) if reparse(&metadata) => return Err(UNSAFE.into()),
+            Ok(metadata) if !metadata.is_dir() => return Err(INVALID.into()),
+            Ok(_) => cursor = dunce::canonicalize(&cursor).map_err(|_| ACCESS)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing = true,
+            Err(_) => return Err(ACCESS.into()),
+        }
+    }
+    Ok(cursor)
+}
+
+fn key(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|component| {
+            let component = component.as_os_str().to_string_lossy();
+            if cfg!(windows) {
+                component.to_lowercase()
+            } else {
+                component.into_owned()
+            }
+        })
+        .collect()
+}
+
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    key(a) == key(b)
+}
+
+pub fn within(path: &Path, base: &Path) -> bool {
+    key(path).starts_with(&key(base))
+}
+
+pub fn overlaps(a: &Path, b: &Path) -> bool {
+    within(a, b) || within(b, a)
+}
+
+pub async fn inspect(
+    path: &Path,
+    remote: &Remote<'_>,
+    cancel: Option<&mut watch::Receiver<bool>>,
+) -> Result<PathCheck, Message> {
+    let mut entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(PathCheck::Missing),
+        Err(_) => return Err(ACCESS.into()),
+    };
+    if entries.next().transpose().map_err(|_| ACCESS)?.is_none() {
+        return Ok(PathCheck::Empty);
+    }
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(metadata) if reparse(&metadata) => Err(UNSAFE.into()),
+        Ok(metadata) if metadata.is_dir() || metadata.is_file() => {
+            match git::matches_origin(path, remote, cancel).await {
+                Ok(true) => Ok(PathCheck::MatchingRepo),
+                Ok(false) => Ok(PathCheck::OtherRepo),
+                Err(error) if ["error.git_not_found", "error.git_failed"].contains(&error.code) => {
+                    Ok(PathCheck::OtherRepo)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Ok(_) => Ok(PathCheck::OtherRepo),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(PathCheck::NonEmptyNoGit),
+        Err(_) => Err(ACCESS.into()),
+    }
+}
+
+pub fn staging_dir(path: &Path) -> Result<tempfile::TempDir, Message> {
+    let parent = path
+        .ancestors()
+        .skip(1)
+        .find(|path| path.is_dir())
+        .ok_or(ACCESS)?;
+    tempfile::Builder::new()
+        .prefix(".repowarden-")
+        .tempdir_in(parent)
+        .map_err(|_| ACCESS.into())
+}
+
+fn marker(id: &str, target: &Path, directory: &Path) -> io::Result<String> {
+    #[cfg(windows)]
+    let identity = {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        let handle = fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(directory)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        format!(
+            "{:08x}:{:08x}{:08x}",
+            info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+        )
+    };
+    #[cfg(not(windows))]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::symlink_metadata(directory)?;
+        format!("{}:{}", metadata.dev(), metadata.ino())
+    };
+    Ok(format!("{id}\n{}\n{identity}\n", key(target).join("/")))
+}
+
+pub fn publish(staged: &Path, original: &Path, id: &str) -> Result<(), Message> {
+    let path = normalize(original)?;
+    if !same_path(original, &path) {
+        return Err(UNSAFE.into());
+    }
+    let owner = marker(id, &path, staged).map_err(|_| ACCESS)?;
+    fs::write(staged.join(".git").join(OWNER_FILE), owner).map_err(|_| ACCESS)?;
+    fs::create_dir_all(path.parent().ok_or(INVALID)?).map_err(|_| ACCESS)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() && !reparse(&metadata) => {
+            // Only remove an empty directory. Never replace existing contents.
+            fs::remove_dir(&path).map_err(|_| "error.repo_path_occupied")?;
+        }
+        Ok(_) => return Err("error.repo_path_occupied".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(ACCESS.into()),
+    }
+    move_dir(staged, &path).map_err(|_| ACCESS.into())
+}
+
+#[cfg(windows)]
+pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    // MoveFileW never replaces a destination created between validation and rename.
+    let result = unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+pub fn verify_marker(directory: &Path, target: &Path, id: &str) -> Result<(), Message> {
+    let metadata = fs::symlink_metadata(directory).map_err(|_| UNSAFE)?;
+    if reparse(&metadata) || !metadata.is_dir() {
+        return Err(UNSAFE.into());
+    }
+    let git = directory.join(".git");
+    let git_metadata = fs::symlink_metadata(&git).map_err(|_| UNSAFE)?;
+    if reparse(&git_metadata) || !git_metadata.is_dir() {
+        return Err(UNSAFE.into());
+    }
+    let marker_path = git.join(OWNER_FILE);
+    let metadata = fs::symlink_metadata(&marker_path).map_err(|_| UNSAFE)?;
+    if reparse(&metadata)
+        || !metadata.is_file()
+        || metadata.len() > 16 * 1024
+        || fs::read_to_string(marker_path).map_err(|_| UNSAFE)?
+            != marker(id, target, directory).map_err(|_| UNSAFE)?
+    {
+        return Err(UNSAFE.into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn clear_readonly(path: &Path) -> io::Result<()> {
+    use std::{
+        mem::size_of,
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let handle = file.as_raw_handle();
+    // Work on the open entry; never clear read-only on a linked external file.
+    unsafe {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if GetFileInformationByHandle(handle, &mut info) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.nNumberOfLinks != 1 || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other("Read-only linked file"));
+        }
+        let mut attributes = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
+        if attributes == 0 {
+            attributes = FILE_ATTRIBUTE_NORMAL;
+        }
+        let basic = FILE_BASIC_INFO {
+            FileAttributes: attributes,
+            ..Default::default()
+        };
+        if SetFileInformationByHandle(
+            handle,
+            FileBasicInfo,
+            (&basic as *const FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn pin_directory(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    // Deny directory renames and reparse-point changes while using paths below it.
+    let handle = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = handle.metadata()?;
+    if reparse(&metadata) || !metadata.is_dir() {
+        return Err(io::Error::other("Unsafe directory"));
+    }
+    Ok(handle)
+}
+
+#[cfg(windows)]
+fn unlock_git_files(dir: &Path) -> io::Result<()> {
+    let _pin = pin_directory(dir)?;
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let metadata = item.metadata()?;
+        if reparse(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            unlock_git_files(&item.path())?;
+        } else if metadata.is_file() && metadata.permissions().readonly() {
+            clear_readonly(&item.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn erase_detached(path: &Path, target: &Path, id: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    let _parents = {
+        let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+        ancestors
+            .into_iter()
+            .rev()
+            .map(pin_directory)
+            .collect::<io::Result<Vec<_>>>()?
+    };
+    {
+        #[cfg(windows)]
+        let _checkout = pin_directory(path)?;
+        verify_marker(path, target, id).map_err(|_| io::Error::other("Clone identity changed"))?;
+        #[cfg(windows)]
+        unlock_git_files(&path.join(".git"))?;
+    }
+    // The Windows implementation of remove_dir_all does not follow reparse points.
+    fs::remove_dir_all(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn validates_local_repos_without_changing_origin() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let path = normalize(&root.path().join("repo")).unwrap();
+        let remote = Remote::parse("xcl-dev/xcl").unwrap();
+        let check = || tauri::async_runtime::block_on(inspect(&path, &remote, None)).unwrap();
+        assert_eq!(check(), PathCheck::Missing);
+        fs::create_dir(&path).unwrap();
+        assert_eq!(check(), PathCheck::Empty);
+        let file = path.join("owner-file");
+        fs::write(&file, b"unchanged").unwrap();
+        assert_eq!(check(), PathCheck::NonEmptyNoGit);
+
+        let git = crate::auth::executable("git").unwrap();
+        let command = |args: &[&str]| {
+            assert!(Command::new(&git)
+                .arg("-C")
+                .arg(&path)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        command(&["init", "--template="]);
+        command(&["remote", "add", "origin", "git@github.com:XCL-DEV/XCL.git"]);
+        assert_eq!(check(), PathCheck::MatchingRepo);
+        command(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/Marvisak/VIctory.git",
+        ]);
+        assert_eq!(check(), PathCheck::OtherRepo);
+        assert_eq!(fs::read(&file).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn published_clone_uses_directory_identity_and_does_not_overwrite_files() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let path = normalize(&root.path().join("repo")).unwrap();
+        let stage = staging_dir(&path).unwrap();
+        let work = stage.path().join("clone");
+        fs::create_dir_all(work.join(".git")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("keep"), b"data").unwrap();
+        assert_eq!(
+            publish(&work, &path, "id").unwrap_err().code,
+            "error.repo_path_occupied"
+        );
+        assert_eq!(fs::read(path.join("keep")).unwrap(), b"data");
+        fs::remove_file(path.join("keep")).unwrap();
+        publish(&work, &path, "id").unwrap();
+        assert!(verify_marker(&path, &path, "id").is_ok());
+        assert!(verify_marker(&path, &path, "different-id").is_err());
+        move_dir(&path, &work).unwrap();
+        assert!(verify_marker(&work, &path, "id").is_ok());
+        fs::create_dir_all(path.join(".git")).unwrap();
+        fs::copy(
+            work.join(".git").join(OWNER_FILE),
+            path.join(".git").join(OWNER_FILE),
+        )
+        .unwrap();
+        assert!(verify_marker(&path, &path, "id").is_err());
+        let file = work.join(".git").join("readonly-pack");
+        fs::write(&file, b"test file").unwrap();
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(file, permissions).unwrap();
+        erase_detached(&work, &path, "id").unwrap();
+        assert!(!work.exists());
+        assert!(path.join(".git").join(OWNER_FILE).is_file());
+    }
+
+    #[test]
+    fn rejects_reserved_paths_and_path_traversal() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for path in [
+            PathBuf::from("relative"),
+            root.join("../repo"),
+            root.join("NUL.txt"),
+            root.join("repo:stream"),
+            root.join(".git/config"),
+            root.join("path."),
+        ] {
+            assert!(normalize(&path).is_err(), "{path:?}");
+        }
+    }
+}

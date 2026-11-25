@@ -1,6 +1,7 @@
 use crate::i18n::{Message, AUTO};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, BufReader, Write},
     path::{Path, PathBuf},
@@ -47,31 +48,35 @@ pub enum AuthMode {
     Manual,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
-enum RepoMode {
+pub enum RepoMode {
+    #[default]
     Clone,
     Watch,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum UpdateMode {
+pub enum UpdateMode {
+    #[default]
     FfSafe,
     FetchOnly,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
-enum BranchesMode {
+pub enum BranchesMode {
     Selected,
+    #[default]
     All,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Priority {
+pub enum Priority {
     High,
+    #[default]
     Normal,
     Low,
 }
@@ -92,32 +97,43 @@ struct Notifications {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RepoNotify {
+pub struct RepoNotify {
     commits: bool,
     pull_requests: bool,
     force_push: bool,
     branches: bool,
 }
 
+impl Default for RepoNotify {
+    fn default() -> Self {
+        Self {
+            commits: true,
+            pull_requests: true,
+            force_push: true,
+            branches: false,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RepoConfig {
-    id: String,
-    owner: String,
-    repo: String,
-    url: String,
-    mode: RepoMode,
-    local_path: Option<PathBuf>,
-    partial_clone: bool,
-    managed_by_app: bool,
-    branches_mode: BranchesMode,
-    selected_branches: Vec<String>,
-    update_mode: UpdateMode,
-    priority: Priority,
-    track_pull_requests: bool,
-    notify: RepoNotify,
-    muted: bool,
-    enabled: bool,
+pub struct RepoConfig {
+    pub id: String,
+    pub owner: String,
+    pub repo: String,
+    pub url: String,
+    pub mode: RepoMode,
+    pub local_path: Option<PathBuf>,
+    pub partial_clone: bool,
+    pub managed_by_app: bool,
+    pub branches_mode: BranchesMode,
+    pub selected_branches: Vec<String>,
+    pub update_mode: UpdateMode,
+    pub priority: Priority,
+    pub track_pull_requests: bool,
+    pub notify: RepoNotify,
+    pub muted: bool,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -132,9 +148,9 @@ pub struct AppConfig {
     max_concurrency: u8,
     intervals: Intervals,
     default_mode: RepoMode,
-    default_update_mode: UpdateMode,
+    pub default_update_mode: UpdateMode,
     notifications: Notifications,
-    repositories: Vec<RepoConfig>,
+    pub repositories: Vec<RepoConfig>,
 }
 
 impl Default for AppConfig {
@@ -179,7 +195,11 @@ impl AppConfig {
         {
             return Err("error.config_intervals".into());
         }
+        let mut ids = HashSet::new();
         for repo in &self.repositories {
+            if !valid_repo_id(&repo.id) || !ids.insert(&repo.id) {
+                return Err("error.repo_id".into());
+            }
             let valid_name = |name: &str| {
                 !name.is_empty()
                     && !name.starts_with('-')
@@ -207,6 +227,14 @@ impl AppConfig {
         }
         Ok(())
     }
+}
+
+pub fn valid_repo_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|parsed| {
+        parsed.get_version_num() == 4
+            && parsed.get_variant() == uuid::Variant::RFC4122
+            && parsed.to_string() == id
+    })
 }
 
 pub struct ConfigStore {
@@ -248,10 +276,16 @@ impl ConfigStore {
         self.config.lock().unwrap().close_behavior
     }
 
-    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<(), Message> {
-        if !self.writable {
-            return Err("error.config_blocked".into());
+    pub fn ensure_writable(&self) -> Result<(), Message> {
+        if self.writable {
+            Ok(())
+        } else {
+            Err("error.config_blocked".into())
         }
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<(), Message> {
+        self.ensure_writable()?;
         let mut current = self.config.lock().unwrap();
         let mut next = current.clone();
         change(&mut next);
@@ -378,6 +412,17 @@ mod tests {
         expected["closeBehavior"] = "tray".into();
         let saved: serde_json::Value = serde_json::from_reader(File::open(path).unwrap()).unwrap();
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn rejects_duplicate_and_noncanonical_repository_ids() {
+        let mut config: AppConfig =
+            serde_json::from_slice(include_bytes!("../../repos.example.json")).unwrap();
+        config.repositories.push(config.repositories[0].clone());
+        assert_eq!(config.validate().unwrap_err().code, "error.repo_id");
+        config.repositories.pop();
+        config.repositories[0].id = "DEADBEEF-1111-4111-8111-111111111111".into();
+        assert_eq!(config.validate().unwrap_err().code, "error.repo_id");
     }
 
     #[test]
