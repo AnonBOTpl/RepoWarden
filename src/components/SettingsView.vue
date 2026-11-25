@@ -61,6 +61,18 @@ async function run(action: () => Promise<void>) {
   }
 }
 
+function pickDefaultCloneDir() {
+  return run(async () => {
+    settingsMessage.value = null
+    try {
+      const path = await invoke<string | null>('pick_repository_folder')
+      if (config.value && path !== null) config.value.defaultCloneDir = path
+    } catch (error) {
+      settingsMessage.value = errorMessage(error, 'repos.folder_pick_error')
+    }
+  })
+}
+
 async function saveConfig(event: SubmitEvent) {
   if (!config.value || !(event.currentTarget instanceof HTMLFormElement)) return
   const invalid = event.currentTarget.querySelector<HTMLInputElement>('input:invalid')
@@ -184,6 +196,14 @@ defineExpose({ rememberCloseAction })
               <option value="manual">{{ t('settings.auth_manual') }}</option>
             </select>
           </label>
+          <label>
+            {{ t('settings.default_clone_dir') }}
+            <input :value="config.defaultCloneDir ?? ''" :placeholder="t('settings.default_clone_dir_empty')" readonly />
+          </label>
+          <div class="settings-actions">
+            <button type="button" @click="pickDefaultCloneDir">{{ t('repos.folder_pick') }}</button>
+            <button type="button" :disabled="!config.defaultCloneDir" @click="config.defaultCloneDir = null">{{ t('settings.default_clone_dir_clear') }}</button>
+          </div>
           <button type="submit" class="settings-primary">{{ t('settings.save') }}</button>
         </fieldset>
         <p v-if="settingsMessage" role="status">{{ t(settingsMessage) }}</p>

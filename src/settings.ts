@@ -8,6 +8,7 @@ export interface AppConfig {
   language: string
   intervals: { high: number; normal: number; low: number }
   maxConcurrency: number
+  defaultCloneDir?: string | null
   closeBehavior: 'ask' | 'tray' | 'exit'
   autostart: boolean
   authMode: AuthMode

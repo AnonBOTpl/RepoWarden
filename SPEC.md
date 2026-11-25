@@ -237,7 +237,7 @@ Nie podążaj za przekierowaniem Git ani nie zmieniaj konfiguracji. Dla `301` lu
   ]
 }
 ```
-Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny) lub `"manual"`. `mode`: `"clone"` (domyślny) lub `"watch"` (opcjonalny, §5.6). Dla `clone` pole `localPath` jest wymagane.
+Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny) lub `"manual"`. `mode`: `"clone"` (domyślny) lub `"watch"` (opcjonalny, §5.6). Dla `clone` pole `localPath` jest wymagane. Opcjonalne `defaultCloneDir` jest ścieżką bezwzględną do folderu bazowego klonów. Brak pola lub `null` oznacza brak ustawienia; zapis pustej opcji pomija to pole. Wybór lub wyczyszczenie ustawienia nie zmienia `schemaVersion` ani ścieżek istniejących repozytoriów. Zapis ustawienia nie tworzy, nie przenosi i nie usuwa katalogów.
 
 ### 7.2. `state.json`
 ```json
@@ -283,6 +283,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów w kolejności o
 - `set_manual_token(token: String) -> Result<(), Message>`, `clear_manual_token() -> Result<(), Message>`.
 - `fetch_remote_branches(repoUrl: String) -> Result<Vec<String>, Message>` — przez `git ls-remote --heads`.
 - `validate_local_path(path: String, url: String) -> Result<PathCheck, Message>` (sekcja 5.2). `pick_repository_folder(repoUrl?: String) -> Result<Option<String>, Message>` otwiera natywny dialog. Bez URL zwraca dokładnie wskazany katalog. Z URL dopisuje zweryfikowaną nazwę repozytorium i sprawdza ścieżkę, nie tworząc plików.
+- `suggest_clone_path(repoUrl: String) -> Result<Option<String>, Message>` składa ścieżkę z zapisanego `defaultCloneDir` i nazwy z poprawnego URL lub `owner/repo`. Nie wykonuje operacji na dysku. Bez katalogu bazowego lub dla niepełnego URL zwraca `null`. Formularz wywołuje komendę tylko dla nowego klonu, aż użytkownik zmieni ścieżkę ręcznie lub wskaże inny folder. `add_repository` nadal weryfikuje podaną ścieżkę zgodnie z §5.2.
 - `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — `input.id` to UUID v4 generowany przed wysłaniem przez formularz, aby można było wywołać `cancel_clone(repoId)` przed otrzymaniem wyniku. Domyślnie klonuje lub podpina (`mode: "clone"`) w tle. Postęp: `app://log-entry` z `repoId`, `level: "info"` i kodem `git.clone_started` lub `git.clone_finished`.
 - `update_repository(repoId, patch) -> Result<RepoConfig, Message>` — `patch` zawiera tylko edytowalne pola wejścia; nie przyjmuje `id`, `owner`, `repo` ani `managedByApp`. Zmiana ścieżki lub trybu nie usuwa poprzednich plików. `cancel_clone(repoId)` anuluje aktywne dodanie lub edycję do momentu publikacji klonu i zapisu konfiguracji.
 - `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.

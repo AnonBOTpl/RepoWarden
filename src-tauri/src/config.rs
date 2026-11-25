@@ -170,6 +170,8 @@ pub struct AppConfig {
     intervals: Intervals,
     default_mode: RepoMode,
     pub default_update_mode: UpdateMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_clone_dir: Option<PathBuf>,
     notifications: Notifications,
     pub repositories: Vec<RepoConfig>,
 }
@@ -190,6 +192,7 @@ impl Default for AppConfig {
             },
             default_mode: RepoMode::Clone,
             default_update_mode: UpdateMode::FfSafe,
+            default_clone_dir: None,
             notifications: Notifications {
                 batch_window_seconds: 20,
             },
@@ -227,6 +230,13 @@ impl AppConfig {
         .any(|&seconds| seconds < 60)
         {
             return Err("error.config_intervals".into());
+        }
+        if self
+            .default_clone_dir
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("error.repo_path_invalid".into());
         }
         let mut ids = HashSet::new();
         for repo in &self.repositories {
@@ -293,6 +303,10 @@ impl ConfigStore {
 
     pub fn language(&self) -> String {
         self.config.lock().unwrap().language.clone()
+    }
+
+    pub fn default_clone_dir(&self) -> Option<PathBuf> {
+        self.config.lock().unwrap().default_clone_dir.clone()
     }
 
     pub fn auth_mode(&self) -> AuthMode {
@@ -444,6 +458,35 @@ mod tests {
         expected["closeBehavior"] = "tray".into();
         let saved: serde_json::Value = serde_json::from_reader(File::open(path).unwrap()).unwrap();
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn default_clone_dir_roundtrips_without_changing_repo_paths_or_schema() {
+        let directory = sandbox();
+        let input = include_bytes!("../../repos.example.json");
+        let path = directory.path().join("config.json");
+        fs::write(&path, input).unwrap();
+        let store = ConfigStore::open(directory.path().into());
+        assert!(store.default_clone_dir().is_none());
+        let base = directory.path().join("clones");
+        store
+            .update(|config| config.default_clone_dir = Some(base.clone()))
+            .unwrap();
+        let reopened = ConfigStore::open(directory.path().into());
+        assert_eq!(reopened.default_clone_dir(), Some(base.clone()));
+        assert!(!base.exists());
+        assert!(reopened
+            .update(|config| config.default_clone_dir = Some("relative".into()))
+            .is_err());
+        assert_eq!(reopened.default_clone_dir(), Some(base));
+        reopened
+            .update(|config| config.default_clone_dir = None)
+            .unwrap();
+        let saved: serde_json::Value = serde_json::from_reader(File::open(path).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::from_slice::<serde_json::Value>(input).unwrap()
+        );
     }
 
     #[test]

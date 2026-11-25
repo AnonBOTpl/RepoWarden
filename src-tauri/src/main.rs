@@ -19,7 +19,7 @@ use sync_state::SyncState;
 
 use repositories::{
     add_repository, cancel_clone, fetch_remote_branches, pick_repository_folder, remove_repository,
-    update_repository, validate_local_path, RepoOperations,
+    suggest_clone_path, update_repository, validate_local_path, RepoOperations,
 };
 
 use auth::{check_git_available, clear_manual_token, set_manual_token, verify_github_connection};
@@ -345,6 +345,7 @@ fn main() {
             fetch_remote_branches,
             validate_local_path,
             pick_repository_folder,
+            suggest_clone_path,
             add_repository,
             update_repository,
             remove_repository,

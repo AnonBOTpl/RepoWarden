@@ -19,6 +19,8 @@ const pathField = ref<HTMLInputElement | null>(null)
 const error = ref<Message | null>(null)
 const cancelError = ref<Message | null>(null)
 const pathCheck = ref<PathCheck | null>(null)
+const pathOverridden = ref(false)
+const suggestingPath = ref(false)
 const folderTask = ref<'pick' | 'check' | null>(null)
 const progress = ref<'saving' | 'cloning' | 'finishing' | null>(null)
 const sendingCancel = ref(false)
@@ -29,6 +31,25 @@ let disposed = false
 let unlisten: UnlistenFn | undefined
 
 watch(() => [draft.value.url, draft.value.localPath, draft.value.mode], () => { pathCheck.value = null })
+
+watch([() => draft.value.url, () => draft.value.mode, pathOverridden], async ([repoUrl, mode, overridden], _, onCleanup) => {
+  suggestingPath.value = false
+  if (initial || mode !== 'clone' || overridden) return
+  draft.value.localPath = null
+  if (!repoUrl.trim()) return
+
+  let current = true
+  onCleanup(() => { current = false })
+  suggestingPath.value = true
+  try {
+    const path = await invoke<string | null>('suggest_clone_path', { repoUrl })
+    if (current) draft.value.localPath = path
+  } catch {
+    // A path not available as a suggestion can still be entered manually and validated on save.
+  } finally {
+    if (current) suggestingPath.value = false
+  }
+}, { flush: 'sync' })
 
 onMounted(() => {
   dialog.value?.showModal()
@@ -61,7 +82,10 @@ async function chooseFolder(parent: boolean) {
   error.value = null
   try {
     const folder = await invoke<string | null>('pick_repository_folder', { repoUrl: parent ? draft.value.url : null })
-    if (folder !== null) draft.value.localPath = folder
+    if (folder !== null) {
+      pathOverridden.value = true
+      draft.value.localPath = folder
+    }
   } catch (reason) {
     error.value = errorMessage(reason, 'repos.folder_pick_error')
   } finally {
@@ -88,7 +112,7 @@ async function checkPath() {
 }
 
 async function save() {
-  if (progress.value || folderTask.value || cancelling.value) return
+  if (progress.value || folderTask.value || suggestingPath.value || cancelling.value) return
   error.value = null
   cancelError.value = null
   const value = draft.value
@@ -163,7 +187,7 @@ async function cancelSave() {
         <div v-if="draft.mode === 'clone'" class="repo-folder">
           <label>
             {{ t('repos.local_path') }}
-            <input ref="pathField" v-model="draft.localPath" type="text" autocomplete="off" spellcheck="false" required />
+            <input ref="pathField" v-model="draft.localPath" type="text" autocomplete="off" spellcheck="false" required @input="pathOverridden = true" />
           </label>
           <div class="repo-inline-actions">
             <button v-if="initial?.mode !== 'clone'" type="button" :disabled="!draft.url.trim()" @click="chooseFolder(true)">{{ t('repos.folder_pick_parent') }}</button>
@@ -245,7 +269,7 @@ async function cancelSave() {
         >{{ t('repos.cancel_save') }}</button>
         <template v-else>
           <button type="button" class="text-button" :disabled="!!folderTask || cancelling" @click="dismiss">{{ t('common.cancel') }}</button>
-          <button type="submit" class="primary-button" :disabled="!!folderTask || cancelling">{{ t('repos.save') }}</button>
+          <button type="submit" class="primary-button" :disabled="!!folderTask || suggestingPath || cancelling">{{ t('repos.save') }}</button>
         </template>
       </div>
     </form>

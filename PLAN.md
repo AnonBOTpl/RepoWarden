@@ -65,7 +65,7 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 ## 8. Zarządzanie repozytoriami
 
-- **Dodawanie:** URL (`https://github.com/owner/repo`) lub `owner/repo` + wybór folderu na dysku. Przy nowym klonie wybór folderu nadrzędnego proponuje podfolder o nazwie repozytorium. Można też wskazać dokładny folder, np. do podpięcia istniejącego klonu. W wersji 1 obsługiwany jest tylko `github.com`.
+- **Dodawanie:** URL (`https://github.com/owner/repo`) lub `owner/repo` + wybór folderu na dysku. Przy nowym klonie wybór folderu nadrzędnego proponuje podfolder o nazwie repozytorium. Można też wskazać dokładny folder, np. do podpięcia istniejącego klonu. Opcjonalny folder bazowy w ustawieniach automatycznie proponuje ścieżkę tylko dla nowych klonów. W wersji 1 obsługiwany jest tylko `github.com`.
 - **Tryb pracy repozytorium (`mode`):**
   - **`clone` (domyślny, główna funkcja):** lokalna kopia na dysku. Klon, jeśli folder nie istnieje lub jest pusty; podpięcie istniejącego repozytorium po weryfikacji `origin`. Opcja `partialClone` (klon bez blobów, oszczędza dysk przy dużej liczbie repozytoriów).
   - `watch` (opcjonalny, zaawansowany): bez lokalnej kopii, tylko wykrywanie zmian i powiadomienia. Dostępny wyłącznie w sekcji „Zaawansowane” formularza repozytorium; formularz zawsze startuje z `clone`.

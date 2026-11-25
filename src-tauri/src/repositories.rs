@@ -267,6 +267,17 @@ pub async fn validate_local_path(path: PathBuf, url: String) -> Result<PathCheck
 }
 
 #[tauri::command]
+pub fn suggest_clone_path(
+    store: State<'_, ConfigStore>,
+    repo_url: String,
+) -> Result<Option<PathBuf>, Message> {
+    let (Some(parent), Ok(remote)) = (store.default_clone_dir(), Remote::parse(&repo_url)) else {
+        return Ok(None);
+    };
+    repo_paths::clone_destination(&parent, &remote).map(Some)
+}
+
+#[tauri::command]
 pub async fn pick_repository_folder(
     app: AppHandle,
     store: State<'_, ConfigStore>,
@@ -293,7 +304,9 @@ pub async fn pick_repository_folder(
     };
     let path = path.into_path().map_err(|_| "error.repo_picker")?;
     match remote {
-        Some(remote) => Ok(Some(repo_paths::normalize(&path.join(remote.repo))?)),
+        Some(remote) => Ok(Some(repo_paths::normalize(
+            &repo_paths::clone_destination(&path, &remote)?,
+        )?)),
         None => Ok(Some(path)),
     }
 }

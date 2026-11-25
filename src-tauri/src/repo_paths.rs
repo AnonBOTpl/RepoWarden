@@ -60,6 +60,13 @@ fn safe_component(name: &str) -> bool {
         })
 }
 
+pub fn clone_destination(parent: &Path, remote: &Remote<'_>) -> Result<PathBuf, Message> {
+    if !parent.is_absolute() || !safe_component(remote.repo) {
+        return Err(INVALID.into());
+    }
+    Ok(parent.join(remote.repo))
+}
+
 pub fn normalize(path: &Path) -> Result<PathBuf, Message> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(INVALID.into());
@@ -523,6 +530,23 @@ mod tests {
         assert!(readonly);
         assert_eq!(fs::read(&outside).unwrap(), b"keep me");
         assert!(work.join(".git/pack").exists());
+    }
+
+    #[test]
+    fn clone_destination_uses_parsed_repo_name_without_touching_disk() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let base = root.path().join("clones");
+        for url in ["owner/Project", "https://github.com/owner/Project.git"] {
+            let result = clone_destination(&base, &Remote::parse(url).unwrap()).unwrap();
+            assert_eq!(result, base.join("Project"));
+        }
+        assert!(!base.exists());
+        assert!(clone_destination(&base, &Remote::parse("owner/NUL").unwrap()).is_err());
+        assert!(clone_destination(
+            Path::new("relative"),
+            &Remote::parse("owner/Project").unwrap()
+        )
+        .is_err());
     }
 
     #[test]
