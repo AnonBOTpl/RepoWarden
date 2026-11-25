@@ -43,7 +43,7 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 - **Motyw:** ciemny, „miękki nowoczesny desktop” (grafity/czernie, karty odróżnione od tła, bez sztucznych gradientów). Etykiety priorytetów i stanów łączą kolor z tekstem.
 - **Gęstość informacji:** niska. Spokojny układ, niewiele elementów na widoku, duże odstępy.
-- **Rozmiar okna:** domyślnie 1160 × 820 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Przy mniejszym oknie zachowaj przewijanie bez poziomego przepełnienia. Dziennik zajmuje pełną wysokość panelu dopiero po rozwinięciu. Toasty pojawiają się pod treścią, bez zasłaniania listy.
+- **Rozmiar okna:** domyślnie 1320 × 980 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Formularz dodawania mieści się bez przewijania w domyślnym oknie. Przy mniejszym oknie lub dodatkowych polach przewijanie pozostaje dostępne bez poziomego przepełnienia. Dziennik zajmuje pełną wysokość panelu dopiero po rozwinięciu. Toasty pojawiają się pod treścią, bez zasłaniania listy.
 - **Własny pasek tytułu:** przyciski minimalizuj / maksymalizuj / zamknij, wskaźnik statusu (`idle`, `syncing`, `error`, `offline`, `rate_limited`), przycisk ustawień.
 - **Animacje:** krótkie przejścia widoków, paneli i toastów, subtelny puls tylko przy synchronizacji, zmiana koloru przy najechaniu. Bez opóźniania akcji. Przy `prefers-reduced-motion: reduce` pozostają statyczne sygnały stanu.
 - **Lista repozytoriów:** przy dużej liczbie (setki) musi być wydajna: wyszukiwanie/filtr po nazwie, sortowanie (ostatnia aktywność, nazwa, priorytet), wirtualizacja lub paginacja listy. Pokazuje datę ostatniego sprawdzenia oraz planowany termin kolejnego lub powód wstrzymania.

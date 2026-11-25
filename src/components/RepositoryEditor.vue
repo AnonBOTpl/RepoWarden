@@ -225,13 +225,17 @@ async function cancelSave() {
             </select>
           </label>
         </div>
-        <label v-if="draft.mode === 'clone'" class="checkbox">
-          <input v-model="draft.partialClone" type="checkbox" />{{ t('repos.partial_clone') }}
-        </label>
-        <label class="checkbox">
-          <input v-model="draft.trackPullRequests" type="checkbox" aria-describedby="repo-pr-hint" />{{ t('repos.track_prs') }}
-        </label>
-        <p id="repo-pr-hint">{{ t('settings.pr_warning') }}</p>
+        <div class="repo-form-columns repo-options">
+          <label v-if="draft.mode === 'clone'" class="checkbox">
+            <input v-model="draft.partialClone" type="checkbox" />{{ t('repos.partial_clone') }}
+          </label>
+          <div>
+            <label class="checkbox">
+              <input v-model="draft.trackPullRequests" type="checkbox" aria-describedby="repo-pr-hint" />{{ t('repos.track_prs') }}
+            </label>
+            <p id="repo-pr-hint">{{ t('settings.pr_warning') }}</p>
+          </div>
+        </div>
         <fieldset class="repo-form-columns repo-notifications">
           <legend>{{ t('repos.notifications') }}</legend>
           <label v-for="kind in notificationTypes" :key="kind" class="checkbox">
@@ -277,7 +281,7 @@ async function cancelSave() {
 </template>
 
 <style scoped>
-.repo-editor { width: min(630px, calc(100vw - 32px)); }
+.repo-editor { width: min(840px, calc(100vw - 32px)); padding: clamp(16px, 3vw, 24px); }
 .repo-fields { display: grid; gap: 12px; padding: 0; border: 0; }
 .repo-folder { display: grid; gap: 8px; }
 .repo-form p { margin: 0; }
@@ -287,5 +291,7 @@ async function cancelSave() {
 .repo-advanced[open] > label { margin-top: 8px; }
 .repo-advanced[open] > p { margin-top: 6px; }
 .repo-form-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.repo-options { align-items: start; }
+.repo-options > div p { margin-top: 4px; }
 .repo-notifications { padding: 10px; }
 </style>

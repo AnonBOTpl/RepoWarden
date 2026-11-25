@@ -94,3 +94,9 @@ Lokalny commit: `e4605a5`.
 - Nowy formularz klonu pobiera podpowiedź z backendu po zmianie adresu. Ręczny wpis albo wskazanie folderu blokuje kolejne podpowiedzi w tym formularzu, także gdy starsze żądanie kończy się później. Podpowiedź nie dotyka dysku. Klonowanie i podpinanie nadal wymagają dotychczasowej walidacji ścieżki i nie zmieniają zasad `managedByApp`.
 - Windows 11 i WebView2 potwierdziły wybór i wyczyszczenie katalogu, podpowiedzi dla `owner/repo` i URL, oba rodzaje nadpisania oraz brak zmian ścieżek istniejących klonów. Na klonie testowym z GitHuba zarówno cykl automatyczny, jak i ręczny przywróciły aktualne SHA w `origin/main` i `HEAD`. Do weryfikacji użyto referencji Git, nie daty modyfikacji katalogu. Nie zmieniono reguł synchronizacji.
 - Weryfikacja: `cargo fmt --check`, `cargo check --locked --offline`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy), walidacja PL/EN, `vue-tsc`, Vite i `npm run tauri -- build --debug --no-bundle`.
+
+## 2026-11-25 — Większe okno i formularz dodawania
+
+- Domyślny rozmiar zwiększono do 1320 × 980 pikseli logicznych, zachowując ograniczenie do obszaru roboczego. Treść może rozciągnąć się do 1200 px.
+- Formularz repozytorium ma szerokość do 840 px. Opcje klonowania i PR układają się obok siebie, gdy jest miejsce. Na małym ekranie przewijanie w pionie pozostaje dostępne, aby dało się dotrzeć do zapisu.
+- Windows 11/WebView2 potwierdziły brak pasków przewijania formularza w PL i EN przy 1320 × 980 oraz dostęp do zapisu przy 480 × 420 bez poziomego przepełnienia. Przeszły `cargo check`, `cargo clippy`, `vue-tsc` i `npm run tauri -- build --debug --no-bundle`.
