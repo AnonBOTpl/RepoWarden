@@ -4,7 +4,7 @@ import { onMounted, ref } from 'vue'
 import { applyLanguage, errorMessage, formatDate, formatNumber, languages, preference, t, type Language, type Message } from '../i18n'
 import type { AppConfig, AuthMode, AuthStatus, GitStatus } from '../settings'
 
-const emit = defineEmits<{ busyChange: [busy: boolean] }>()
+const emit = defineEmits<{ busyChange: [busy: boolean]; close: [] }>()
 const title = ref<HTMLElement | null>(null)
 const config = ref<AppConfig | null>(null)
 const savedMode = ref<AuthMode>('auto')
@@ -137,7 +137,10 @@ defineExpose({ rememberCloseAction })
 
 <template>
   <section class="settings-view" aria-labelledby="settings-title">
-    <h1 id="settings-title" ref="title" tabindex="-1">{{ t('settings.title') }}</h1>
+    <header class="settings-header">
+      <h1 id="settings-title" ref="title" tabindex="-1">{{ t('settings.title') }}</h1>
+      <button type="button" class="repo-button" :disabled="busy" @click="emit('close')">{{ t('settings.close') }}</button>
+    </header>
     <div class="settings-columns">
       <form class="settings-card" novalidate @submit.prevent="saveConfig">
         <h2>{{ t('settings.application') }}</h2>

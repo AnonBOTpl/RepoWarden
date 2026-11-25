@@ -537,7 +537,7 @@ pub fn get_sync_activity(
     store: State<'_, ConfigStore>,
     sync: State<'_, SyncState>,
 ) -> BTreeMap<String, Activity> {
-    sync.activity(&store.get().repositories)
+    sync.activity(&store.get())
 }
 
 #[tauri::command]

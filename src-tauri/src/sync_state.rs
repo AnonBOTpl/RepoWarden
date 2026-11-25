@@ -86,6 +86,12 @@ pub enum SyncStatus {
     Paused,
 }
 
+impl SyncStatus {
+    pub fn is_paused(self) -> bool {
+        matches!(self, Self::AuthRequired | Self::NotFound | Self::Paused)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct StoredError {
     code: String,
@@ -140,7 +146,7 @@ impl RepoState {
     pub fn schedule(&mut self, at: DateTime<Utc>, interval_seconds: u32, reset_at: Option<u64>) {
         self.scheduled_interval = Some(interval_seconds);
         self.next_check_at = match self.last_sync_status {
-            Some(SyncStatus::AuthRequired | SyncStatus::NotFound | SyncStatus::Paused) => None,
+            Some(status) if status.is_paused() => None,
             _ if self.consecutive_errors > 0 => {
                 let minutes = (1_i64 << self.consecutive_errors.saturating_sub(1).min(6)).min(60);
                 Some(at + TimeDelta::minutes(minutes))
@@ -159,6 +165,32 @@ impl RepoState {
                 }
             }
         };
+    }
+
+    fn scheduling(
+        &self,
+        repo: &RepoConfig,
+        interval_seconds: u32,
+    ) -> (Option<DateTime<Utc>>, Option<SyncStatus>, u32) {
+        if self.last_sync_status == Some(SyncStatus::Paused)
+            && self.last_error.as_ref().is_some_and(|error| {
+                (matches!(
+                    error.code.as_str(),
+                    crate::git::REDIRECT | crate::git::REDIRECT_NAMED
+                ) && !self.git_move_confirmed)
+                    || (error.code == "error.repo_branches" && repo.validate_branches().is_ok())
+            })
+        {
+            // Removing duplicate selections can repair a repo without changing its source set.
+            return (None, None, 0);
+        }
+        let due =
+            if self.consecutive_errors == 0 && self.scheduled_interval != Some(interval_seconds) {
+                None
+            } else {
+                self.next_check_at
+            };
+        (due, self.last_sync_status, self.consecutive_errors)
     }
 
     pub fn failure(&mut self, at: DateTime<Utc>, error: &Message) {
@@ -222,6 +254,9 @@ impl Default for StateFile {
 pub struct Activity {
     last_activity_at: Option<DateTime<Utc>>,
     last_checked_at: Option<DateTime<Utc>>,
+    next_check_at: Option<DateTime<Utc>>,
+    pause_reason: Option<SyncStatus>,
+    last_attempt_failed: bool,
     pulls_without_token: bool,
     pulls_paused: bool,
 }
@@ -282,29 +317,7 @@ impl SyncState {
             .repos
             .get(&repo.id)
             .filter(|state| state.source.as_ref() == Some(&repo.into()))
-            .map(|state| {
-                if state.last_sync_status == Some(SyncStatus::Paused)
-                    && state.last_error.as_ref().is_some_and(|error| {
-                        (matches!(
-                            error.code.as_str(),
-                            crate::git::REDIRECT | crate::git::REDIRECT_NAMED
-                        ) && !state.git_move_confirmed)
-                            || (error.code == "error.repo_branches"
-                                && repo.validate_branches().is_ok())
-                    })
-                {
-                    // Removing duplicate selections can repair a repo without changing its source set.
-                    return (None, None, 0);
-                }
-                let due = if state.consecutive_errors == 0
-                    && state.scheduled_interval != Some(interval_seconds)
-                {
-                    None
-                } else {
-                    state.next_check_at
-                };
-                (due, state.last_sync_status, state.consecutive_errors)
-            })
+            .map(|state| state.scheduling(repo, interval_seconds))
             .unwrap_or_default()
     }
 
@@ -325,18 +338,29 @@ impl SyncState {
         Ok(())
     }
 
-    pub fn activity(&self, configured: &[RepoConfig]) -> BTreeMap<String, Activity> {
+    pub fn activity(&self, config: &config::AppConfig) -> BTreeMap<String, Activity> {
         let current = self.state.lock().unwrap();
-        configured
+        config
+            .repositories
             .iter()
             .filter_map(|repo| {
                 let state = current.repos.get(&repo.id)?;
                 (state.source.as_ref() == Some(&repo.into())).then(|| {
+                    let (due, status, _) =
+                        state.scheduling(repo, config.interval_seconds(repo.priority));
+                    let pause_reason = status.filter(|status| repo.enabled && status.is_paused());
                     (
                         repo.id.clone(),
                         Activity {
                             last_activity_at: state.last_activity_at,
                             last_checked_at: state.last_checked_at,
+                            next_check_at: if repo.enabled && pause_reason.is_none() {
+                                due
+                            } else {
+                                None
+                            },
+                            pause_reason,
+                            last_attempt_failed: state.last_error.is_some(),
                             pulls_without_token: repo.enabled
                                 && repo.track_pull_requests
                                 && state.pulls_without_token,
@@ -531,6 +555,59 @@ mod tests {
             store.scheduling(repo, 60).0,
             Some(now + TimeDelta::minutes(1))
         );
+    }
+
+    #[test]
+    fn activity_reports_effective_schedule_backoff_pause_and_disabled_state() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let mut config: config::AppConfig =
+            serde_json::from_str(include_str!("../../repos.example.json")).unwrap();
+        let id = config.repositories[0].id.clone();
+        let store = SyncState::open(root.path());
+        let now = Utc::now();
+        let mut state = store.get(&config.repositories[0]);
+        state.update_heads(now, Heads::new(), false);
+        state.mark_ok();
+        let interval = config.interval_seconds(config.repositories[0].priority);
+        state.schedule(now, interval, None);
+        store
+            .save(&id, state.clone(), &config.repositories)
+            .unwrap();
+        let activity = store.activity(&config);
+        assert_eq!(activity[&id].last_checked_at, Some(now));
+        assert_eq!(activity[&id].next_check_at, state.next_check_at);
+        assert!(activity[&id].pause_reason.is_none());
+
+        state.schedule(now, interval + 60, None);
+        store
+            .save(&id, state.clone(), &config.repositories)
+            .unwrap();
+        assert!(store.activity(&config)[&id].next_check_at.is_none());
+
+        state.failure(now, &"error.git_network".into());
+        state.schedule(now, interval + 60, None);
+        store
+            .save(&id, state.clone(), &config.repositories)
+            .unwrap();
+        let activity = store.activity(&config);
+        assert!(activity[&id].last_attempt_failed);
+        assert_eq!(
+            activity[&id].next_check_at,
+            Some(now + TimeDelta::minutes(1))
+        );
+
+        state.failure(now, &"error.git_auth".into());
+        state.schedule(now, interval, None);
+        store.save(&id, state, &config.repositories).unwrap();
+        assert_eq!(
+            store.activity(&config)[&id].pause_reason,
+            Some(SyncStatus::AuthRequired)
+        );
+        config.repositories[0].enabled = false;
+        let activity = store.activity(&config);
+        assert!(activity[&id].pause_reason.is_none());
+        assert!(activity[&id].next_check_at.is_none());
+        assert_eq!(activity[&id].last_checked_at, Some(now));
     }
 
     #[test]

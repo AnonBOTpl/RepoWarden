@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { AlertTriangle } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import ActivityToast from './components/ActivityToast.vue'
 import CloseDialog from './components/CloseDialog.vue'
 import RepositoriesView from './components/RepositoriesView.vue'
@@ -33,6 +33,16 @@ const settingsOpen = ref(false)
 const settingsBusy = ref(false)
 const repositoriesBusy = ref(false)
 const settingsView = ref<InstanceType<typeof SettingsView> | null>(null)
+const titleBar = ref<InstanceType<typeof TitleBar> | null>(null)
+
+async function toggleSettings() {
+  if (settingsBusy.value || repositoriesBusy.value) return
+  settingsOpen.value = !settingsOpen.value
+  if (!settingsOpen.value) {
+    await nextTick()
+    titleBar.value?.focusSettings()
+  }
+}
 const unlisten: UnlistenFn[] = []
 const syncPending = ref(false)
 const syncLog = ref<SyncLogEntry[]>([])
@@ -115,11 +125,12 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
 
 <template>
   <TitleBar
+    ref="titleBar"
     :status="status.status"
     :reset-at="status.resetAt"
     :settings-open="settingsOpen"
     :settings-busy="settingsBusy || repositoriesBusy"
-    @toggle-settings="settingsOpen = !settingsOpen"
+    @toggle-settings="toggleSettings"
     @window-error="warning = $event"
   />
   <main>
@@ -134,7 +145,7 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
       </div>
     </div>
     <div class="app-content">
-      <SettingsView v-if="settingsOpen" ref="settingsView" @busy-change="settingsBusy = $event" />
+      <SettingsView v-if="settingsOpen" ref="settingsView" @busy-change="settingsBusy = $event" @close="toggleSettings" />
       <RepositoriesView
         v-else-if="ready"
         :syncing="syncPending"

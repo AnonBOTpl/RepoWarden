@@ -141,10 +141,7 @@ fn due_order(
     now: DateTime<Utc>,
 ) -> Option<(u8, Option<DateTime<Utc>>)> {
     if !repo.enabled
-        || matches!(
-            last_sync_status,
-            Some(SyncStatus::AuthRequired | SyncStatus::NotFound | SyncStatus::Paused)
-        )
+        || last_sync_status.is_some_and(SyncStatus::is_paused)
         || next_check_at.is_some_and(|at| at > now)
     {
         return None;

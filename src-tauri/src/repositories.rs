@@ -270,10 +270,17 @@ pub async fn validate_local_path(path: PathBuf, url: String) -> Result<PathCheck
 pub async fn pick_repository_folder(
     app: AppHandle,
     store: State<'_, ConfigStore>,
+    repo_url: Option<String>,
 ) -> Result<Option<PathBuf>, Message> {
+    let remote = repo_url.as_deref().map(Remote::parse).transpose()?;
     let (send, receive) = oneshot::channel();
     let locale = crate::i18n::effective(&store.language());
-    let title = crate::i18n::render(locale, &"repos.folder_pick".into());
+    let title_key = if remote.is_some() {
+        "repos.folder_pick_parent"
+    } else {
+        "repos.folder_pick"
+    };
+    let title = crate::i18n::render(locale, &title_key.into());
     let mut dialog = app.dialog().file().set_title(title);
     if let Some(window) = app.get_webview_window(crate::MAIN) {
         dialog = dialog.set_parent(&window);
@@ -281,11 +288,14 @@ pub async fn pick_repository_folder(
     dialog.pick_folder(move |path| {
         let _ = send.send(path);
     });
-    receive
-        .await
-        .map_err(|_| "error.repo_picker")?
-        .map(|path| path.into_path().map_err(|_| "error.repo_picker".into()))
-        .transpose()
+    let Some(path) = receive.await.map_err(|_| "error.repo_picker")? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| "error.repo_picker")?;
+    match remote {
+        Some(remote) => Ok(Some(repo_paths::normalize(&path.join(remote.repo))?)),
+        None => Ok(Some(path)),
+    }
 }
 
 #[tauri::command]

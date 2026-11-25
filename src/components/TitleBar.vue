@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Minus, Settings, Square, X } from 'lucide-vue-next'
+import { ref } from 'vue'
 import appIcon from '../../generated-icons/32x32.png'
 import type { GlobalStatus } from '../settings'
 import { formatDate, t, type Message } from '../i18n'
@@ -8,6 +9,9 @@ import { formatDate, t, type Message } from '../i18n'
 defineProps<{ status: GlobalStatus; resetAt?: number; settingsOpen: boolean; settingsBusy: boolean }>()
 const emit = defineEmits<{ windowError: [message: Message]; toggleSettings: [] }>()
 const appWindow = getCurrentWindow()
+const settingsButton = ref<HTMLButtonElement>()
+
+defineExpose({ focusSettings: () => settingsButton.value?.focus() })
 
 async function run(action: () => Promise<void>) {
   try {
@@ -29,7 +33,7 @@ async function run(action: () => Promise<void>) {
       :title="resetAt ? t('status.rate_reset', { date: formatDate(new Date(resetAt * 1000)) }) : t(`status.${status}`)">
       <span class="status-dot" aria-hidden="true"></span><span class="status-text">{{ t(`status.${status}`) }}</span>
     </span>
-    <button type="button" class="window-button settings-button" :title="t('settings.title')" :aria-label="t('settings.title')"
+    <button ref="settingsButton" type="button" class="window-button settings-button" :title="t('settings.title')" :aria-label="t('settings.title')"
       :aria-pressed="settingsOpen" :disabled="settingsBusy" @click="emit('toggleSettings')">
       <Settings :size="16" aria-hidden="true" />
     </button>

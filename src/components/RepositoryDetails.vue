@@ -85,19 +85,19 @@ onUnmounted(() => {
           <p v-if="data.pullsWithoutToken" class="details-meta">{{ t('repos.pr_without_token') }}</p>
           <p v-else-if="data.pullsPaused" class="details-meta">{{ t('sync.pulls_paused') }}</p>
           <p v-else-if="!data.pullsBaselineDone" class="details-meta">{{ t('details.pulls_pending') }}</p>
-          <label v-if="data.pulls.length" class="pull-filter">
-            {{ t('details.pull_status') }}
-            <select v-model="pullStatus" class="repo-input">
+          <div v-if="data.pulls.length" class="pull-filter">
+            <span id="pull-status-label">{{ t('details.pull_status') }}</span>
+            <select v-model="pullStatus" class="repo-input" aria-labelledby="pull-status-label">
               <option value="all">{{ t('details.all_statuses') }}</option>
               <option v-for="status in statuses" :key="status" :value="status">{{ t(`details.pull_${status}`) }}</option>
             </select>
-          </label>
+          </div>
           <p v-if="!pulls.length && data.pullsBaselineDone">{{ t('details.no_pulls') }}</p>
           <ul v-if="pulls.length">
             <li v-for="pull in pulls.slice(0, pullLimit)" :key="pull.number">
               <strong>#{{ formatNumber(pull.number) }} {{ pull.title }}</strong>
               <div class="details-meta">
-                <span>{{ t(`details.pull_${pull.status}`) }}</span>
+                <span class="status-badge" :data-tone="pull.status">{{ t(`details.pull_${pull.status}`) }}</span>
                 <time :datetime="pull.updatedAt">{{ formatDate(new Date(pull.updatedAt)) }}</time>
               </div>
             </li>
@@ -124,6 +124,8 @@ onUnmounted(() => {
 .details-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; overflow-wrap: anywhere; }
 .details-view header, .details-meta, .pull-filter { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
 .details-panel { margin: 16px 0; padding: clamp(14px, 2vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pull-filter { margin-bottom: 8px; }
+.pull-filter select { max-width: 100%; }
 .details-panel h2 { margin: 0 0 8px; font-size: 17px; }
 .details-panel ol, .details-panel ul { padding: 0; margin: 0; list-style: none; }
 .details-panel li { padding: 8px 0; }

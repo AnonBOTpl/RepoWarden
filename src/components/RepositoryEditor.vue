@@ -55,12 +55,12 @@ function dismiss() {
   if (!progress.value && !folderTask.value && !cancelling.value) dialog.value?.close()
 }
 
-async function chooseFolder() {
+async function chooseFolder(parent: boolean) {
   if (folderTask.value || progress.value) return
   folderTask.value = 'pick'
   error.value = null
   try {
-    const folder = await invoke<string | null>('pick_repository_folder')
+    const folder = await invoke<string | null>('pick_repository_folder', { repoUrl: parent ? draft.value.url : null })
     if (folder !== null) draft.value.localPath = folder
   } catch (reason) {
     error.value = errorMessage(reason, 'repos.folder_pick_error')
@@ -166,9 +166,11 @@ async function cancelSave() {
             <input ref="pathField" v-model="draft.localPath" type="text" autocomplete="off" spellcheck="false" required />
           </label>
           <div class="repo-inline-actions">
-            <button type="button" @click="chooseFolder">{{ t('repos.folder_pick') }}</button>
+            <button v-if="initial?.mode !== 'clone'" type="button" :disabled="!draft.url.trim()" @click="chooseFolder(true)">{{ t('repos.folder_pick_parent') }}</button>
+            <button type="button" @click="chooseFolder(false)">{{ t('repos.folder_pick_exact') }}</button>
             <button type="button" :disabled="!draft.localPath?.trim() || !draft.url.trim()" @click="checkPath">{{ t('repos.path_check') }}</button>
           </div>
+          <p v-if="initial?.mode !== 'clone' && !pathCheck && folderTask !== 'check'">{{ t('repos.folder_parent_hint') }}</p>
           <p v-if="folderTask === 'check'" role="status">{{ t('repos.path_checking') }}</p>
           <p
             v-if="pathCheck"

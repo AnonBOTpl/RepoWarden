@@ -41,12 +41,12 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 ## 5. Wygląd i UX
 
-- **Motyw:** ciemny, „miękki nowoczesny desktop” (grafity/czernie, subtelne obramowania i kontrasty, bez sztucznych gradientów).
+- **Motyw:** ciemny, „miękki nowoczesny desktop” (grafity/czernie, karty odróżnione od tła, bez sztucznych gradientów). Etykiety priorytetów i stanów łączą kolor z tekstem.
 - **Gęstość informacji:** niska. Spokojny układ, niewiele elementów na widoku, duże odstępy.
 - **Rozmiar okna:** domyślnie 1160 × 820 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Przy mniejszym oknie zachowaj przewijanie bez poziomego przepełnienia. Dziennik zajmuje pełną wysokość panelu dopiero po rozwinięciu. Toasty pojawiają się pod treścią, bez zasłaniania listy.
 - **Własny pasek tytułu:** przyciski minimalizuj / maksymalizuj / zamknij, wskaźnik statusu (`idle`, `syncing`, `error`, `offline`, `rate_limited`), przycisk ustawień.
 - **Animacje:** krótkie przejścia widoków, paneli i toastów, subtelny puls tylko przy synchronizacji, zmiana koloru przy najechaniu. Bez opóźniania akcji. Przy `prefers-reduced-motion: reduce` pozostają statyczne sygnały stanu.
-- **Lista repozytoriów:** przy dużej liczbie (setki) musi być wydajna: wyszukiwanie/filtr po nazwie, sortowanie (ostatnia aktywność, nazwa, priorytet), wirtualizacja lub paginacja listy.
+- **Lista repozytoriów:** przy dużej liczbie (setki) musi być wydajna: wyszukiwanie/filtr po nazwie, sortowanie (ostatnia aktywność, nazwa, priorytet), wirtualizacja lub paginacja listy. Pokazuje datę ostatniego sprawdzenia oraz planowany termin kolejnego lub powód wstrzymania.
 
 ## 6. Zachowanie okna, tray i powiadomień
 
@@ -65,7 +65,7 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 ## 8. Zarządzanie repozytoriami
 
-- **Dodawanie:** URL (`https://github.com/owner/repo`) lub `owner/repo` + wybór folderu na dysku. W wersji 1 obsługiwany jest tylko `github.com`.
+- **Dodawanie:** URL (`https://github.com/owner/repo`) lub `owner/repo` + wybór folderu na dysku. Przy nowym klonie wybór folderu nadrzędnego proponuje podfolder o nazwie repozytorium. Można też wskazać dokładny folder, np. do podpięcia istniejącego klonu. W wersji 1 obsługiwany jest tylko `github.com`.
 - **Tryb pracy repozytorium (`mode`):**
   - **`clone` (domyślny, główna funkcja):** lokalna kopia na dysku. Klon, jeśli folder nie istnieje lub jest pusty; podpięcie istniejącego repozytorium po weryfikacji `origin`. Opcja `partialClone` (klon bez blobów, oszczędza dysk przy dużej liczbie repozytoriów).
   - `watch` (opcjonalny, zaawansowany): bez lokalnej kopii, tylko wykrywanie zmian i powiadomienia. Dostępny wyłącznie w sekcji „Zaawansowane” formularza repozytorium; formularz zawsze startuje z `clone`.

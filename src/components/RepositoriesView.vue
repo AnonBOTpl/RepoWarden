@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { AlertTriangle, ChevronRight, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { errorMessage, t, type Message } from '../i18n'
+import { errorMessage, formatDate, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
 import type { SyncActivity } from '../sync'
 import RepositoryDetails from './RepositoryDetails.vue'
@@ -208,7 +208,23 @@ async function toggle(repo: RepoConfig) {
               </button>
             </h2>
             <p>{{ repo.localPath ?? t('repos.mode_watch') }}</p>
-            <p>{{ t('repos.summary', { priority: t(`repos.priority_${repo.priority}`), state: t(repo.enabled ? 'repos.enabled' : 'repos.disabled') }) }}</p>
+            <div class="repo-badges">
+              <span class="status-badge" :data-tone="repo.priority">{{ t('repos.priority_badge', { priority: t(`repos.priority_${repo.priority}`) }) }}</span>
+              <span v-if="!repo.enabled" class="status-badge">{{ t('repos.disabled') }}</span>
+              <span v-else-if="activity[repo.id]?.pauseReason" class="status-badge" data-tone="closed">{{ t(`repos.pause_${activity[repo.id].pauseReason}`) }}</span>
+              <span v-else-if="activity[repo.id]?.lastAttemptFailed" class="status-badge" data-tone="closed">{{ t('repos.check_failed') }}</span>
+              <span v-else class="status-badge" data-tone="enabled">{{ t('repos.enabled') }}</span>
+            </div>
+            <div class="repo-checks">
+              <span>{{ t('repos.last_check') }}:
+                <time v-if="activity[repo.id]?.lastCheckedAt" :datetime="activity[repo.id].lastCheckedAt!">{{ formatDate(new Date(activity[repo.id].lastCheckedAt!)) }}</time>
+                <template v-else>{{ t('repos.not_checked') }}</template>
+              </span>
+              <span v-if="repo.enabled && !activity[repo.id]?.pauseReason">{{ t('repos.next_check') }}:
+                <time v-if="activity[repo.id]?.nextCheckAt" :datetime="activity[repo.id].nextCheckAt!">{{ formatDate(new Date(activity[repo.id].nextCheckAt!)) }}</time>
+                <template v-else>{{ t('repos.awaiting_check') }}</template>
+              </span>
+            </div>
             <p v-if="repo.enabled && repo.trackPullRequests && (activity[repo.id]?.pullsWithoutToken || activity[repo.id]?.pullsPaused)" class="repo-pr-warning">
               <AlertTriangle :size="14" aria-hidden="true" />
               {{ t(activity[repo.id]?.pullsWithoutToken ? 'repos.pr_without_token' : 'sync.pulls_paused') }}
@@ -258,7 +274,10 @@ async function toggle(repo: RepoConfig) {
 .repo-name svg { flex: none; color: var(--accent); }
 .repo-name:hover { color: var(--accent); }
 .repo-info p { margin: 4px 0 0; font-size: .9rem; }
-.repo-pr-warning { display: flex; align-items: baseline; gap: 6px; }
+.repo-badges, .repo-checks { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 6px; }
+.repo-checks { color: var(--muted); font-size: .85rem; }
+.repo-checks time { color: #d7e3f1; }
+.repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: #f2d6a0; }
 .repo-pr-warning svg { flex: none; }
 .row-secondary { border-color: transparent; background: transparent; color: var(--muted); }
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }

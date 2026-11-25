@@ -4,7 +4,15 @@ import type { GlobalStatus } from './settings'
 
 export type SyncStatus = { status: GlobalStatus; resetAt?: number }
 
-export type SyncActivity = Record<string, { lastActivityAt: string | null; lastCheckedAt: string | null; pullsWithoutToken: boolean; pullsPaused: boolean }>
+export type SyncActivity = Record<string, {
+  lastActivityAt: string | null
+  lastCheckedAt: string | null
+  nextCheckAt: string | null
+  pauseReason: 'auth_required' | 'not_found' | 'paused' | null
+  lastAttemptFailed: boolean
+  pullsWithoutToken: boolean
+  pullsPaused: boolean
+}>
 
 export type LogEntry = Message & {
   level: string

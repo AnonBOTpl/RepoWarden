@@ -4,9 +4,9 @@
   font-size: 14px;
   color: #edf0f2;
   background: #151619;
-  --surface: #1e2024;
-  --surface-hover: #262a30;
-  --line: #34363c;
+  --surface: #20242b;
+  --surface-hover: #282e37;
+  --line: #3a424d;
   --line-hover: #535964;
   --muted: #afb4bd;
   --accent: #a4d7c0;
@@ -144,7 +144,15 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .repo-primary { background: var(--accent); color: #14241d; font-weight: 600; }
 .repo-primary:focus-visible { outline-color: #14241d; }
 
+.status-badge { display: inline-block; padding: 2px 7px; border: 1px solid; border-radius: 6px; color: #c5ceda; background: #2a313b; font-size: .85rem; }
+.status-badge[data-tone='high'] { color: #ffdc9b; background: #3a2c17; }
+.status-badge[data-tone='normal'] { color: #bbd8ff; background: #20344c; }
+.status-badge:is([data-tone='open'], [data-tone='enabled']) { color: #a7e8c4; background: #19372c; }
+.status-badge[data-tone='merged'] { color: #ddc7ff; background: #34254c; }
+.status-badge[data-tone='closed'] { color: #ffc2c6; background: #44262d; }
+
 .settings-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; }
+.settings-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .settings-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; margin-top: 20px; }
 .settings-card { min-width: 0; padding: clamp(14px, 2vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .settings-card h2 { margin: 0 0 14px; font-size: 17px; }
