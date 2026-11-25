@@ -1,23 +1,22 @@
 use crate::config::{AuthMode, ConfigStore};
 use crate::i18n::Message;
 use keyring::Entry;
-use reqwest::{header, Client, Method, Response, StatusCode, Url};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::{env, io, path::PathBuf, process::Stdio, time::Duration};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::State;
 use tokio::{process::Command, time::timeout};
 use zeroize::Zeroizing;
+
+mod github;
+pub use github::{ApiError, GitHub};
+use github::{RateHeaders, API_ERROR};
 
 const NO_TOKEN: &str = "error.no_token";
 const NO_GH: &str = "error.no_gh";
 const GH_NOT_AUTHENTICATED: &str = "error.gh_not_authenticated";
 const VAULT_ERROR: &str = "error.vault";
-const INVALID_TOKEN: &str = "error.invalid_token";
-const API_ERROR: &str = "error.api";
-const NETWORK_ERROR: &str = "error.network";
-const RATE_LIMIT: &str = "error.rate_limit";
 
-type Secret = Zeroizing<String>;
+pub type Secret = Zeroizing<String>;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,30 +24,6 @@ enum Source {
     GhCli,
     Manual,
     None,
-}
-
-#[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
-#[serde(rename_all = "snake_case")]
-enum GlobalStatus {
-    Idle,
-    Error,
-    Offline,
-    RateLimited,
-}
-
-#[derive(Debug)]
-struct ApiError {
-    code: &'static str,
-    status: GlobalStatus,
-}
-
-impl ApiError {
-    fn general(code: &'static str) -> Self {
-        Self {
-            code,
-            status: GlobalStatus::Error,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -197,9 +172,8 @@ async fn resolve_token(
     .await
 }
 
-struct GitHub {
-    client: Client,
-    base: Url,
+pub async fn api_token(mode: AuthMode) -> Result<Option<Secret>, Message> {
+    Ok(resolve_token(mode).await?.1)
 }
 
 #[derive(Deserialize)]
@@ -209,7 +183,6 @@ struct Account {
 
 #[derive(Deserialize)]
 struct RateLimit {
-    limit: u64,
     remaining: u64,
     reset: u64,
 }
@@ -220,69 +193,13 @@ struct Limits {
 }
 
 impl GitHub {
-    fn new() -> Result<Self, ApiError> {
-        build_client().map(|client| Self {
-            client,
-            base: Url::parse("https://api.github.com/").expect("Stały adres API GitHub"),
-        })
-    }
-
-    async fn request(
-        &self,
-        method: Method,
-        endpoint: &str,
-        token: Option<&str>,
-    ) -> Result<Response, ApiError> {
-        if method != Method::GET && method != Method::HEAD {
-            return Err(ApiError::general(API_ERROR));
-        }
-        let mut url = self.base.clone();
-        url.set_path(endpoint);
-        let mut request = self.client.request(method, url);
-        if let Some(token) = token {
-            if !valid_secret(token) {
-                return Err(ApiError::general(INVALID_TOKEN));
-            }
-            let bearer = Zeroizing::new(format!("Bearer {token}"));
-            let mut authorization = header::HeaderValue::from_str(&bearer)
-                .map_err(|_| ApiError::general(INVALID_TOKEN))?;
-            authorization.set_sensitive(true);
-            request = request.header(header::AUTHORIZATION, authorization);
-        }
-        let response = request.send().await.map_err(|_| ApiError {
-            code: NETWORK_ERROR,
-            status: GlobalStatus::Offline,
-        })?;
-        match response.status() {
-            StatusCode::UNAUTHORIZED if token.is_some() => {
-                return Err(ApiError::general(INVALID_TOKEN))
-            }
-            status if rate_limited(status, response.headers()) => {
-                return Err(ApiError {
-                    code: RATE_LIMIT,
-                    status: GlobalStatus::RateLimited,
-                });
-            }
-            status if !status.is_success() => return Err(ApiError::general(API_ERROR)),
-            _ => {}
-        }
-        Ok(response)
-    }
-
-    async fn get_json<T: DeserializeOwned>(
-        &self,
-        endpoint: &str,
-        token: Option<&str>,
-    ) -> Result<T, ApiError> {
-        self.request(Method::GET, endpoint, token)
-            .await?
+    async fn account(&self, token: &str) -> Result<(String, RateHeaders), ApiError> {
+        let response = self.get("/user", &[], Some(token), None).await?;
+        let rate = RateHeaders::read(response.headers());
+        let account: Account = response
             .json()
             .await
-            .map_err(|_| ApiError::general(API_ERROR))
-    }
-
-    async fn account(&self, token: &str) -> Result<String, ApiError> {
-        let account: Account = self.get_json("/user", Some(token)).await?;
+            .map_err(|_| ApiError::general(API_ERROR))?;
         if account.login.is_empty()
             || account.login.len() > 100
             || account.login.contains(token)
@@ -293,7 +210,7 @@ impl GitHub {
         {
             return Err(ApiError::general(API_ERROR));
         }
-        Ok(account.login)
+        Ok((account.login, rate))
     }
 
     async fn verify(
@@ -301,116 +218,61 @@ impl GitHub {
         source: Source,
         token: Option<&str>,
         hint: Option<&'static str>,
-    ) -> (AuthStatus, GlobalStatus) {
+    ) -> AuthStatus {
         let mut result = AuthStatus::new(source);
         result.error.extend(hint.map(Message::from));
         let outcome = async {
             if let Some(token) = token {
-                result.username = Some(self.account(token).await?);
+                let (name, rate) = self.account(token).await?;
+                result.username = Some(name);
                 result.connected = true;
+                result.rate_limit_remaining = rate.remaining;
+                result.rate_limit_reset = rate.reset;
             }
-            let limits: Limits = self.get_json("/rate_limit", token).await?;
-            let rate = limits.rate;
-            result.rate_limit_remaining = Some(rate.remaining);
-            result.rate_limit_reset = Some(rate.reset);
-            Ok::<_, ApiError>(
-                if token.is_some()
-                    && (rate.remaining < 50 || rate.remaining.saturating_mul(20) < rate.limit)
-                {
-                    GlobalStatus::RateLimited
-                } else {
-                    GlobalStatus::Idle
-                },
-            )
+            let limits: Limits = self
+                .get("/rate_limit", &[], token, None)
+                .await?
+                .json()
+                .await
+                .map_err(|_| ApiError::general(API_ERROR))?;
+            result.rate_limit_remaining = Some(limits.rate.remaining);
+            result.rate_limit_reset = Some(limits.rate.reset);
+            Ok::<_, ApiError>(())
         }
         .await;
-        match outcome {
-            Ok(status) => (result, status),
-            Err(error) => {
-                result.error.push(error.code.into());
-                (result, error.status)
-            }
+        if let Err(error) = outcome {
+            result.rate_limit_reset = self.reset_at().or(result.rate_limit_reset);
+            result.error.push(error.into());
         }
+        result
     }
-}
-
-fn build_client() -> Result<Client, ApiError> {
-    Client::builder()
-        .user_agent("RepoWarden")
-        .default_headers(header::HeaderMap::from_iter([
-            (
-                header::ACCEPT,
-                header::HeaderValue::from_static("application/vnd.github+json"),
-            ),
-            (
-                header::HeaderName::from_static("x-github-api-version"),
-                header::HeaderValue::from_static("2022-11-28"),
-            ),
-        ]))
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| ApiError::general(API_ERROR))
-}
-
-fn rate_limited(status: StatusCode, headers: &header::HeaderMap) -> bool {
-    status == StatusCode::TOO_MANY_REQUESTS
-        || status == StatusCode::FORBIDDEN
-            && (headers.contains_key(header::RETRY_AFTER)
-                || headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0"))
 }
 
 #[tauri::command]
 pub async fn verify_github_connection(
-    app: AppHandle,
+    api: State<'_, GitHub>,
     store: State<'_, ConfigStore>,
 ) -> Result<AuthStatus, Message> {
     let mode = store.auth_mode();
-    let (result, status) = match resolve_token(mode).await {
-        Ok((source, token, hint)) => match GitHub::new() {
-            Ok(api) => {
-                api.verify(source, token.as_ref().map(|value| value.as_str()), hint)
-                    .await
-            }
-            Err(error) => (
-                AuthStatus {
-                    error: hint
-                        .into_iter()
-                        .chain([error.code])
-                        .map(Message::from)
-                        .collect(),
-                    ..AuthStatus::new(source)
-                },
-                error.status,
-            ),
+    Ok(match resolve_token(mode).await {
+        Ok((source, token, hint)) => {
+            api.verify(source, token.as_ref().map(|value| value.as_str()), hint)
+                .await
+        }
+        Err(error) => AuthStatus {
+            error: vec![error.into()],
+            ..AuthStatus::new(Source::None)
         },
-        Err(error) => (
-            AuthStatus {
-                error: vec![error.into()],
-                ..AuthStatus::new(Source::None)
-            },
-            GlobalStatus::Error,
-        ),
-    };
-    let operations = app.state::<crate::repositories::RepoOperations>();
-    if let Ok(_idle) = operations.begin_change() {
-        let _ = app.emit("app://sync-status", status);
-    }
-    Ok(result)
+    })
 }
 
 #[tauri::command]
-pub async fn set_manual_token(token: String) -> Result<(), Message> {
+pub async fn set_manual_token(api: State<'_, GitHub>, token: String) -> Result<(), Message> {
     let token = Zeroizing::new(token);
     if token.trim().is_empty() {
         return Err(NO_TOKEN.into());
     }
-    let api = GitHub::new().map_err(|error| error.code)?;
-    api.account(token.trim())
-        .await
-        .map_err(|error| error.code)?;
+    api.account(token.trim()).await?;
     vault(move || {
         credential()?
             .set_password(token.trim())
@@ -433,6 +295,7 @@ pub async fn clear_manual_token() -> Result<(), Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::{Method, Url};
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -443,13 +306,13 @@ mod tests {
     fn verifies_account_and_limit_and_rejects_writes() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let reset = chrono::Utc::now().timestamp() as u64 + 300;
         let server = thread::spawn(move || {
+            let limit_body =
+                format!(r#"{{"rate":{{"limit":5000,"remaining":200,"reset":{reset}}}}}"#);
             for (path, body) in [
                 ("/user", r#"{"login":"sample-account"}"#),
-                (
-                    "/rate_limit",
-                    r#"{"rate":{"limit":5000,"remaining":200,"reset":1800000000}}"#,
-                ),
+                ("/rate_limit", limit_body.as_str()),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
@@ -468,21 +331,26 @@ mod tests {
                     authorized |= line.trim_end() == "authorization: Bearer fixture";
                 }
                 assert!(authorized);
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                let rate_headers = if path == "/rate_limit" {
+                    format!("x-ratelimit-limit: 5000\r\nx-ratelimit-remaining: 200\r\nx-ratelimit-reset: {reset}\r\n")
+                } else {
+                    String::new()
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\n{rate_headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
         });
         tauri::async_runtime::block_on(async {
-            let api = GitHub {
-                client: build_client().unwrap(),
-                base,
-            };
-            assert!(api.request(Method::POST, "/user", None).await.is_err());
-            let (result, status) = api.verify(Source::Manual, Some("fixture"), None).await;
-            assert_eq!(status, GlobalStatus::RateLimited);
+            let api = GitHub::with_base(base).unwrap();
+            assert!(api
+                .request(Method::POST, "/user", &[], None, None)
+                .await
+                .is_err());
+            let result = api.verify(Source::Manual, Some("fixture"), None).await;
+            assert_eq!(api.reset_at(), Some(reset));
             assert!(result.connected);
             assert_eq!(result.username.as_deref(), Some("sample-account"));
             assert_eq!(result.rate_limit_remaining, Some(200));
-            assert_eq!(result.rate_limit_reset, Some(1800000000));
+            assert_eq!(result.rate_limit_reset, Some(reset));
             assert!(!serde_json::to_string(&result).unwrap().contains("fixture"));
         });
         server.join().unwrap();

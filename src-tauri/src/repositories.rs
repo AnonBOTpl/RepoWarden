@@ -12,7 +12,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -23,11 +23,14 @@ const BUSY: &str = "error.repo_busy";
 const NOT_FOUND: &str = "error.repo_missing";
 const UNSAFE: &str = "error.repo_path_unsafe";
 
+type CheckoutLock = tokio::sync::Mutex<()>;
+
 #[derive(Default)]
 pub struct RepoOperations {
     // True after an exit request has committed.
-    gate: tokio::sync::Mutex<bool>,
+    gate: tokio::sync::RwLock<bool>,
     active: Mutex<Option<(Uuid, watch::Sender<bool>)>>,
+    syncing: Mutex<Vec<(PathBuf, Weak<CheckoutLock>)>>,
 }
 
 struct Active<'a>(&'a RepoOperations);
@@ -38,20 +41,50 @@ impl Drop for Active<'_> {
 }
 
 impl RepoOperations {
+    pub fn begin_sync(&self) -> Result<tokio::sync::RwLockReadGuard<'_, bool>, Message> {
+        let guard = self.gate.try_read().map_err(|_| BUSY)?;
+        if *guard {
+            return Err(BUSY.into());
+        }
+        Ok(guard)
+    }
+
+    pub async fn lock_checkout(
+        &self,
+        common_dir: &Path,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>, Message> {
+        let path = dunce::canonicalize(common_dir).map_err(|_| "error.repo_path_access")?;
+        let lock = {
+            let mut active = self.syncing.lock().unwrap();
+            active.retain(|(_, lock)| lock.strong_count() > 0);
+            // Linked worktrees can share refs even when their checkout paths differ.
+            active
+                .iter()
+                .find(|(other, _)| repo_paths::same_path(other, &path))
+                .and_then(|(_, lock)| lock.upgrade())
+                .unwrap_or_else(|| {
+                    let lock = Arc::new(CheckoutLock::default());
+                    active.push((path, Arc::downgrade(&lock)));
+                    lock
+                })
+        };
+        Ok(lock.lock_owned().await)
+    }
+
     pub fn request_exit(
         &self,
         app: &AppHandle,
         prepare: impl FnOnce() -> Result<(), Message>,
     ) -> Result<(), Message> {
-        let mut guard = self.gate.try_lock().map_err(|_| "error.repo_exit_busy")?;
+        let mut guard = self.gate.try_write().map_err(|_| "error.repo_exit_busy")?;
         prepare()?;
         *guard = true;
         app.exit(0);
         Ok(())
     }
 
-    pub fn begin_change(&self) -> Result<tokio::sync::MutexGuard<'_, bool>, Message> {
-        let guard = self.gate.try_lock().map_err(|_| BUSY)?;
+    pub fn begin_change(&self) -> Result<tokio::sync::RwLockWriteGuard<'_, bool>, Message> {
+        let guard = self.gate.try_write().map_err(|_| BUSY)?;
         if *guard {
             return Err(BUSY.into());
         }

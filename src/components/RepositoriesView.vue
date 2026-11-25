@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
-import { canSync, type SyncActivity } from '../sync'
+import type { SyncActivity } from '../sync'
 import RepositoryEditor from './RepositoryEditor.vue'
 import RepositoryRemoval from './RepositoryRemoval.vue'
 
@@ -29,7 +29,7 @@ let unlisten: UnlistenFn | undefined
 let readVersion = 0
 let disposed = false
 
-const hasSyncTargets = computed(() => repositories.value?.some(canSync) ?? false)
+const hasSyncTargets = computed(() => repositories.value?.some(repo => repo.enabled) ?? false)
 const activityTimes = computed(() => new Map(Object.entries(activity.value).map(([id, state]) => [
   id, Date.parse(state.lastActivityAt ?? ''),
 ] as const).filter(([, time]) => Number.isFinite(time))))
@@ -180,10 +180,14 @@ async function toggle(repo: RepoConfig) {
             <h2>{{ repositoryName(repo) }}</h2>
             <p>{{ repo.localPath ?? t('repos.mode_watch') }}</p>
             <p>{{ t('repos.summary', { priority: t(`repos.priority_${repo.priority}`), state: t(repo.enabled ? 'repos.enabled' : 'repos.disabled') }) }}</p>
+            <p v-if="repo.enabled && repo.trackPullRequests && (activity[repo.id]?.pullsWithoutToken || activity[repo.id]?.pullsPaused)" class="repo-pr-warning">
+              <AlertTriangle :size="14" aria-hidden="true" />
+              {{ t(activity[repo.id]?.pullsWithoutToken ? 'repos.pr_without_token' : 'sync.pulls_paused') }}
+            </p>
           </div>
           <div class="repo-inline-actions">
             <button
-              v-if="canSync(repo)"
+              v-if="repo.enabled"
               type="button"
               class="repo-button"
               :aria-label="t('sync.repo_named', { name: repositoryName(repo) })"
@@ -220,6 +224,7 @@ async function toggle(repo: RepoConfig) {
 .repo-info { flex: 1 1 250px; min-width: 0; }
 .repo-info h2 { margin: 0; font-size: 16px; }
 .repo-info p { margin: 3px 0 0; font-size: .9rem; }
+.repo-pr-warning { display: flex; align-items: center; gap: 6px; }
 .repo-info { overflow-wrap: anywhere; }
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
 .repo-pagination { justify-content: flex-end; margin-top: 12px; }

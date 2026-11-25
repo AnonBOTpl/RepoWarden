@@ -9,15 +9,14 @@ import RepositoriesView from './components/RepositoriesView.vue'
 import TitleBar from './components/TitleBar.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncLog from './components/SyncLog.vue'
-import type { GlobalStatus } from './settings'
 import { applyLanguage, errorMessage, t, type Language, type Message } from './i18n'
 import { repositoryName, type RepoConfig } from './repositories'
-import { canSync, isSyncLogEntry, type LogEntry, type SyncLogEntry } from './sync'
+import { isSyncLogEntry, type LogEntry, type SyncLogEntry, type SyncStatus } from './sync'
 
 const appWindow = getCurrentWindow()
 const closeDialog = ref<InstanceType<typeof CloseDialog> | null>(null)
 const warning = ref<Message | null>(null)
-const status = ref<GlobalStatus>('idle')
+const status = ref<SyncStatus>({ status: 'idle' })
 const ready = ref(false)
 const settingsOpen = ref(false)
 const settingsBusy = ref(false)
@@ -35,14 +34,14 @@ function appendSyncLog(entry: LogEntry) {
 }
 
 async function sync(repo: RepoConfig | null) {
-  if (syncPending.value || status.value === 'syncing' || (repo && !canSync(repo))) return
+  if (syncPending.value || (repo && !repo.enabled)) return
   syncPending.value = true
   const start = logSequence
   try {
     await invoke('sync_now', { repoId: repo?.id ?? null })
   } catch (reason) {
     const message = errorMessage(reason, 'error.sync_failed')
-    const logged = syncLog.value.some(entry => entry.sequence > start && entry.level === 'error' &&
+    const logged = syncLog.value.some(entry => entry.sequence > start && (entry.level === 'error' || entry.level === 'warning') &&
       entry.code === message.code && (!repo || entry.repoId === repo.id))
     if (!logged) appendSyncLog({
       ...message,
@@ -61,7 +60,13 @@ onMounted(async () => {
       if (isSyncLogEntry(payload)) appendSyncLog(payload)
       else if (payload.level === 'warning') warning.value = payload
     }))
-    unlisten.push(await listen<GlobalStatus>('app://sync-status', ({ payload }) => { status.value = payload }))
+    let statusReceived = false
+    unlisten.push(await listen<SyncStatus>('app://sync-status', ({ payload }) => {
+      statusReceived = true
+      status.value = payload
+    }))
+    const initialStatus = await invoke<SyncStatus>('get_sync_status')
+    if (!statusReceived) status.value = initialStatus
     applyLanguage(await invoke<Language>('get_language'))
     const stateWarning = await invoke<Message | null>('get_sync_state_warning')
     if (stateWarning) warning.value = stateWarning
@@ -83,7 +88,8 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
 
 <template>
   <TitleBar
-    :status="status"
+    :status="status.status"
+    :reset-at="status.resetAt"
     :settings-open="settingsOpen"
     :settings-busy="settingsBusy || repositoriesBusy"
     @toggle-settings="settingsOpen = !settingsOpen"
@@ -98,7 +104,7 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
       <SettingsView v-if="settingsOpen" ref="settingsView" @busy-change="settingsBusy = $event" />
       <RepositoriesView
         v-else-if="ready"
-        :syncing="syncPending || status === 'syncing'"
+        :syncing="syncPending"
         @busy-change="repositoriesBusy = $event"
         @sync="sync"
       />

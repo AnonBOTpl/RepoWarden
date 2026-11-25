@@ -4,11 +4,14 @@ mod auth;
 mod config;
 mod git;
 mod i18n;
+mod pulls;
 mod repo_paths;
 mod repositories;
+mod scheduler;
 mod sync;
 mod sync_state;
 
+use scheduler::get_sync_status;
 use sync::{get_sync_activity, sync_now};
 use sync_state::SyncState;
 
@@ -250,7 +253,7 @@ fn create_tray(app: &AppHandle, locale: &str) -> tauri::Result<()> {
             "sync" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(message) = sync::run_now(&app, None).await {
+                    if let Err(message) = scheduler::run_now(&app, None).await {
                         warn(&app, &message);
                     }
                 });
@@ -298,6 +301,9 @@ fn main() {
             app.manage(config);
             app.manage(sync);
             app.manage(RepoOperations::default());
+            app.manage(auth::GitHub::new().map_err(|error| std::io::Error::other(error.code))?);
+            app.manage(scheduler::Scheduler::default());
+            scheduler::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -339,6 +345,7 @@ fn main() {
             cancel_clone,
             sync_now,
             get_sync_activity,
+            get_sync_status,
             get_sync_state_warning
         ])
         .run(tauri::generate_context!())

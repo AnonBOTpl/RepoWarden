@@ -34,6 +34,22 @@ fn ref_tail(value: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
+pub(super) fn parse_heads(output: &str) -> Result<Heads, Message> {
+    let mut heads = Heads::new();
+    for line in output.lines() {
+        let (sha, name) = line.split_once("\trefs/heads/").ok_or(FAILED)?;
+        if !oid(sha)
+            || !ref_tail(name)
+            || heads
+                .insert(name.into(), sha.to_ascii_lowercase())
+                .is_some()
+        {
+            return Err(FAILED.into());
+        }
+    }
+    Ok(heads)
+}
+
 impl Checkout {
     pub async fn open(path: &Path, expected: &Remote<'_>) -> Result<Self, Message> {
         let path = repo_paths::normalize(path)?;
@@ -124,21 +140,23 @@ impl Checkout {
                 "origin",
             ])
             .await?;
-        let mut heads = Heads::new();
-        for line in output.lines() {
-            let (sha, name) = line.split_once("\trefs/heads/").ok_or(FAILED)?;
-            if !oid(sha)
-                || !ref_tail(name)
-                || name.eq_ignore_ascii_case("HEAD")
-                || heads.insert(name.into(), sha.into()).is_some()
-            {
-                return Err(FAILED.into());
-            }
-        }
-        Ok(heads)
+        parse_heads(&output)
+    }
+
+    pub async fn common_dir(&self) -> Result<PathBuf, Message> {
+        let output = self
+            .read(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .await?;
+        Ok(PathBuf::from(output.trim_end_matches(['\r', '\n'])))
     }
 
     pub async fn fetch(&self, all: bool, advertised: &Heads) -> Result<Heads, Message> {
+        if advertised
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("HEAD"))
+        {
+            return Err("error.git_tracking_head".into());
+        }
         let existing = self.tracking().await?;
         let wanted = existing
             .iter()
@@ -441,11 +459,8 @@ impl Checkout {
     }
 
     async fn worktree_block(&self, settings: &[String]) -> Result<Option<&'static str>, Message> {
-        let common = self
-            .read(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .await?;
-        let common = Path::new(common.trim_end_matches(['\r', '\n']));
-        if operation_in_progress(common)? {
+        let common = self.common_dir().await?;
+        if operation_in_progress(&common)? {
             return Ok(Some("sync.skipped_operation"));
         }
         // During rebase or bisect a linked worktree may have detached HEAD,
@@ -516,9 +531,9 @@ fn operation_in_progress(git_dir: &Path) -> Result<bool, Message> {
 
 #[derive(Clone, Serialize)]
 pub struct CommitPreview {
-    sha: String,
-    subject: String,
-    author: String,
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
 }
 
 #[cfg(test)]

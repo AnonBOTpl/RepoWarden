@@ -2,8 +2,9 @@ use crate::{
     config::{self, BranchesMode, RepoConfig},
     git::sync::Heads,
     i18n::Message,
+    pulls::KnownPr,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,17 +22,27 @@ pub struct RepoState {
     pub baseline_done: bool,
     pub last_checked_at: Option<DateTime<Utc>>,
     next_check_at: Option<DateTime<Utc>>,
+    scheduled_interval: Option<u32>,
     last_sync_status: Option<SyncStatus>,
     last_error: Option<StoredError>,
     consecutive_errors: u32,
     unchanged_streak: u32,
     pub remote_heads: Heads,
-    etags: BTreeMap<String, String>,
-    pulls_cursor: Option<DateTime<Utc>>,
-    known_prs: BTreeMap<String, serde_json::Value>,
+    pub pulls_baseline_done: bool,
+    pub etags: Etags,
+    pub pulls_cursor: Option<DateTime<Utc>>,
+    pub known_prs: BTreeMap<u64, KnownPr>,
+    pub pulls_without_token: bool,
+    pub pulls_paused: bool,
+    unavailable_reported: bool,
     last_activity_at: Option<DateTime<Utc>>,
     // A changed URL, checkout, or branch selection starts a fresh baseline.
     source: Option<Source>,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct Etags {
+    pub pulls: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -58,9 +69,9 @@ impl From<&RepoConfig> for Source {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum SyncStatus {
+pub enum SyncStatus {
     Ok,
     Error,
     AuthRequired,
@@ -84,7 +95,7 @@ impl RepoState {
         }
     }
 
-    pub fn success(&mut self, at: DateTime<Utc>, heads: Heads, activity: bool) {
+    pub fn update_heads(&mut self, at: DateTime<Utc>, heads: Heads, activity: bool) {
         self.unchanged_streak = if self.baseline_done && !activity {
             self.unchanged_streak.saturating_add(1)
         } else {
@@ -92,22 +103,65 @@ impl RepoState {
         };
         self.baseline_done = true;
         self.last_checked_at = Some(at);
+        self.remote_heads = heads;
+        if activity {
+            self.record_activity(at);
+        }
+    }
+
+    fn record_activity(&mut self, at: DateTime<Utc>) {
+        self.last_activity_at = Some(at);
+    }
+
+    pub fn mark_ok(&mut self) {
         self.last_sync_status = Some(SyncStatus::Ok);
         self.last_error = None;
         self.consecutive_errors = 0;
-        self.remote_heads = heads;
-        if activity {
-            self.last_activity_at = Some(at);
+        self.unavailable_reported = false;
+    }
+
+    pub fn report_unavailable(&mut self, at: DateTime<Utc>) -> bool {
+        if self.unavailable_reported || self.last_sync_status == Some(SyncStatus::NotFound) {
+            return false;
         }
+        self.unavailable_reported = true;
+        self.record_activity(at);
+        true
+    }
+
+    pub fn schedule(&mut self, at: DateTime<Utc>, interval_seconds: u32, reset_at: Option<u64>) {
+        self.scheduled_interval = Some(interval_seconds);
+        self.next_check_at = match self.last_sync_status {
+            Some(SyncStatus::AuthRequired | SyncStatus::NotFound) => None,
+            _ if self.consecutive_errors > 0 => {
+                let minutes = (1_i64 << self.consecutive_errors.saturating_sub(1).min(6)).min(60);
+                Some(at + TimeDelta::minutes(minutes))
+            }
+            _ => {
+                let delay = adaptive_delay(interval_seconds, self.unchanged_streak, jitter());
+                let next = at + delay;
+                let reset = reset_at
+                    .and_then(|seconds| DateTime::from_timestamp(seconds.try_into().ok()?, 0));
+                if let Some(reset) = reset.filter(|reset| *reset > at) {
+                    self.last_sync_status = Some(SyncStatus::RateLimited);
+                    let stagger = TimeDelta::milliseconds(i64::from(jitter().unsigned_abs()) * 15);
+                    Some(next.min(reset.checked_add_signed(stagger).unwrap_or(reset)))
+                } else {
+                    Some(next)
+                }
+            }
+        };
     }
 
     pub fn failure(&mut self, at: DateTime<Utc>, error: &Message) {
         self.last_checked_at = Some(at);
-        self.last_sync_status = Some(match error.code {
-            "error.git_auth" => SyncStatus::AuthRequired,
-            "error.git_not_found" => SyncStatus::NotFound,
-            _ => SyncStatus::Error,
-        });
+        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+        self.last_sync_status = match error.code {
+            "error.git_auth" => Some(SyncStatus::AuthRequired),
+            "error.git_not_found" => Some(SyncStatus::NotFound),
+            _ if self.consecutive_errors >= 3 => Some(SyncStatus::Error),
+            _ => self.baseline_done.then_some(SyncStatus::Ok),
+        };
         self.last_error = Some(StoredError {
             code: error.code.into(),
             params: error
@@ -116,9 +170,25 @@ impl RepoState {
                 .map(|(key, value)| ((*key).into(), value.clone()))
                 .collect(),
         });
-        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
         self.unchanged_streak = 0;
     }
+}
+
+fn jitter() -> i32 {
+    (uuid::Uuid::new_v4().as_u128() % 2001) as i32 - 1000
+}
+
+fn adaptive_delay(seconds: u32, streak: u32, jitter: i32) -> TimeDelta {
+    let (numerator, denominator) = match streak / 5 {
+        0 => (1, 1),
+        1 => (3, 2),
+        2 => (9, 4),
+        3 => (27, 8),
+        _ => (4, 1),
+    };
+    let milliseconds =
+        i64::from(seconds) * numerator * i64::from(10_000 + jitter) / denominator / 10;
+    TimeDelta::milliseconds(milliseconds)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -142,6 +212,8 @@ impl Default for StateFile {
 pub struct Activity {
     last_activity_at: Option<DateTime<Utc>>,
     last_checked_at: Option<DateTime<Utc>>,
+    pulls_without_token: bool,
+    pulls_paused: bool,
 }
 
 pub struct SyncState {
@@ -189,6 +261,30 @@ impl SyncState {
             .unwrap_or_else(|| RepoState::for_repo(repo))
     }
 
+    pub fn scheduling(
+        &self,
+        repo: &RepoConfig,
+        interval_seconds: u32,
+    ) -> (Option<DateTime<Utc>>, Option<SyncStatus>, u32) {
+        self.state
+            .lock()
+            .unwrap()
+            .repos
+            .get(&repo.id)
+            .filter(|state| state.source.as_ref() == Some(&repo.into()))
+            .map(|state| {
+                let due = if state.consecutive_errors == 0
+                    && state.scheduled_interval != Some(interval_seconds)
+                {
+                    None
+                } else {
+                    state.next_check_at
+                };
+                (due, state.last_sync_status, state.consecutive_errors)
+            })
+            .unwrap_or_default()
+    }
+
     pub fn save(
         &self,
         id: &str,
@@ -218,6 +314,12 @@ impl SyncState {
                         Activity {
                             last_activity_at: state.last_activity_at,
                             last_checked_at: state.last_checked_at,
+                            pulls_without_token: repo.enabled
+                                && repo.track_pull_requests
+                                && state.pulls_without_token,
+                            pulls_paused: repo.enabled
+                                && repo.track_pull_requests
+                                && state.pulls_paused,
                         },
                     )
                 })
@@ -274,7 +376,7 @@ mod tests {
         let store = SyncState::open(root.path());
         let mut state = store.get(&repo);
         assert!(!state.baseline_done);
-        state.success(Utc::now(), heads.clone(), false);
+        state.update_heads(Utc::now(), heads.clone(), false);
         state.failure(Utc::now(), &"error.git_auth".into());
         store.save(&repo.id, state, &config.repositories).unwrap();
         let state = SyncState::open(root.path()).get(&repo);
@@ -287,6 +389,64 @@ mod tests {
         assert_eq!(state.last_error.unwrap().code, "error.git_auth");
         repo.local_path = Some(root.path().join("different"));
         assert!(!store.get(&repo).baseline_done);
+    }
+
+    #[test]
+    fn schedules_adaptive_intervals_and_jitter_with_a_fourfold_cap() {
+        assert_eq!(adaptive_delay(60, 0, -1000), TimeDelta::seconds(54));
+        assert_eq!(adaptive_delay(60, 4, 1000), TimeDelta::seconds(66));
+        assert_eq!(adaptive_delay(60, 5, 0), TimeDelta::seconds(90));
+        assert_eq!(adaptive_delay(60, 10, 0), TimeDelta::seconds(135));
+        assert_eq!(adaptive_delay(60, 25, 1000), TimeDelta::seconds(264));
+    }
+
+    #[test]
+    fn transient_errors_back_off_and_unavailable_episodes_are_reported_once() {
+        let mut state = RepoState::default();
+        let now = Utc::now();
+        for (index, minutes) in [1, 2, 4, 8, 16, 32, 60, 60].into_iter().enumerate() {
+            state.failure(now, &"error.git_network".into());
+            state.schedule(now, 60, None);
+            assert_eq!(
+                state.last_sync_status,
+                (index >= 2).then_some(SyncStatus::Error)
+            );
+            assert_eq!(state.next_check_at, Some(now + TimeDelta::minutes(minutes)));
+        }
+        let missing = "error.git_not_found".into();
+        assert!(state.report_unavailable(now));
+        state.failure(now, &missing);
+        state.schedule(now, 60, None);
+        assert_eq!(state.next_check_at, None);
+        assert!(!state.report_unavailable(now));
+        state.mark_ok();
+        assert_eq!(state.consecutive_errors, 0);
+        assert!(state.report_unavailable(now));
+    }
+
+    #[test]
+    fn changed_interval_is_due_without_cancelling_error_backoff() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let config: config::AppConfig =
+            serde_json::from_str(include_str!("../../repos.example.json")).unwrap();
+        let repo = &config.repositories[0];
+        let store = SyncState::open(root.path());
+        let now = Utc::now();
+        let mut state = store.get(repo);
+        state.mark_ok();
+        state.schedule(now, 300, None);
+        store
+            .save(&repo.id, state.clone(), &config.repositories)
+            .unwrap();
+        assert!(store.scheduling(repo, 300).0.is_some());
+        assert!(store.scheduling(repo, 60).0.is_none());
+        state.failure(now, &"error.git_network".into());
+        state.schedule(now, 300, None);
+        store.save(&repo.id, state, &config.repositories).unwrap();
+        assert_eq!(
+            store.scheduling(repo, 60).0,
+            Some(now + TimeDelta::minutes(1))
+        );
     }
 
     #[test]

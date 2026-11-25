@@ -365,8 +365,15 @@ async fn ensure_remote(
 
 pub async fn heads(
     remote: &Remote<'_>,
-    mut cancel: Option<&mut watch::Receiver<bool>>,
+    cancel: Option<&mut watch::Receiver<bool>>,
 ) -> Result<Vec<String>, Message> {
+    Ok(remote_heads(remote, cancel).await?.into_keys().collect())
+}
+
+pub async fn remote_heads(
+    remote: &Remote<'_>,
+    mut cancel: Option<&mut watch::Receiver<bool>>,
+) -> Result<sync::Heads, Message> {
     let url = ensure_remote(remote, cancel.as_deref_mut()).await?;
     // Protocol v0 advertises refs in the initial GET without a separate upload-pack request.
     let redirect = redirect_override(remote, &url);
@@ -376,16 +383,7 @@ pub async fn heads(
     }
     args.extend(["ls-remote", "--heads", "--", &url]);
     let output = run(args, HEADS_TIMEOUT, cancel).await?;
-    let mut branches: Vec<_> = output
-        .lines()
-        .filter_map(|line| {
-            let (_, reference) = line.split_once('\t')?;
-            reference.strip_prefix("refs/heads/").map(str::to_owned)
-        })
-        .collect();
-    branches.sort_unstable();
-    branches.dedup();
-    Ok(branches)
+    sync::parse_heads(&output)
 }
 
 fn redirect_override(remote: &Remote<'_>, url: &str) -> Option<String> {

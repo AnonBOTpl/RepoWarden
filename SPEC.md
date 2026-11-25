@@ -55,7 +55,7 @@ Skopiuj `./generated-icons` do `src-tauri/icons` i skonfiguruj `bundle.icon` (`3
 Dozwolone `kind`: `commits_pushed`, `force_pushed`, `branch_created`, `branch_deleted`, `pr_opened`, `pr_ready` (draft → open), `pr_merged`, `pr_closed`, `pr_reopened`, `pr_pushed` (nowe commity w PR, domyślnie wyłączone), `repo_unavailable`. `commitsPreview` ma maks. 5 wpisów.
 
 ### 3.2. Baseline
-Gdy `state.repos[id].baselineDone == false`, pierwsza udana synchronizacja tylko zapisuje stan (`remoteHeads`, `knownPrs`, ETagi) i ustawia `baselineDone = true`. **Nie** generuje zdarzeń ani powiadomień.
+Gdy `state.repos[id].baselineDone == false`, pierwszy udany odczyt Git zapisuje `remoteHeads` i ustawia `baselineDone = true` bez zdarzeń. Pull Requesty mają osobny `pullsBaselineDone`: brak tokena, blokada API lub błąd REST nie cofają udanego cyklu Git i nie kończą baseline PR. Pierwszy udany odczyt PR zapisuje `knownPrs`, kursor i ETag bez zdarzeń.
 
 ### 3.3. Filtrowanie
 Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu) oraz `notify` (`commits`, `pullRequests`, `forcePush`, `branches`). Zdarzenia odfiltrowane trafiają tylko do logu.
@@ -92,14 +92,14 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 
 ### 4.4. Algorytm śledzenia PR
 1. Żądanie strony 1 z `If-None-Match: <etags.pulls>`. `304` → koniec, brak zmian (z tokenem odpowiedź 304 nie zużywa głównego limitu).
-2. `200` → zapisz nowy ETag i przetwarzaj strony po kolei, dopóki `updated_at` ostatniego elementu strony jest większe niż `pullsCursor` (maks. 5 stron; przy przekroczeniu dopisz ostrzeżenie do logu).
+2. `200` → odczytaj ETag strony 1. Pobieraj kolejne strony, jeśli `Link` zawiera `rel=next`, a ostatni `updated_at` jest większy niż `pullsCursor`. Składaj adres z własnego endpointu i numeru strony, nie z adresu w `Link`. Ogranicz odczyt do 5 stron i ostrzeż, gdy kolejne strony mogą zawierać zmiany. Zapisz ETag i kursor dopiero po udanym odczycie wszystkich wymaganych stron w tym limicie.
 3. Dla każdego PR porównaj z `knownPrs[number]`:
-   - brak wpisu → `pr_opened` (lub `pr_merged` / `pr_closed`, jeśli już zakończony),
+   - brak wpisu → `pr_opened`, `pr_merged` albo `pr_closed`, jeśli odpowiednio `created_at`, `merged_at` lub `closed_at` jest nowsze od kursora. Samo `updated_at` nie uzasadnia zdarzenia dla starszego PR spoza baseline lub pamięci ostatnich 200 wpisów,
    - status `draft` → `open`: `pr_ready`,
    - `open` → `merged`: `pr_merged`,
    - `open` → `closed`: `pr_closed`,
    - `closed` → `open`: `pr_reopened`,
-   - zmiana `head.sha` przy statusie `open`: `pr_pushed` (tylko gdy włączone),
+   - zmiana `head.sha` przy statusie `open`: w Etapie 4b aktualizuj stan bez zdarzenia. Przełącznik `pr_pushed` (domyślnie wyłączony) należy do Etapu 4c.
    - zmiana samego `updatedAt` (komentarze, etykiety): **brak zdarzenia**, tylko aktualizacja stanu.
 4. Mapowanie statusu: `draft == true` → `draft`; `merged_at != null` → `merged`; `state == "open"` → `open`; w przeciwnym razie `closed`.
 5. Po przetworzeniu: `pullsCursor = max(updated_at)`; przytnij `knownPrs` do 200 wpisów (najpierw zamknięte, najstarsze).
@@ -107,10 +107,11 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 - Repozytoria z `trackPullRequests == false` w ogóle nie wykonują zapytań API (w trybie `watch` dotyczy to też `compare`).
 
 ### 4.5. Limity API
-- Po **każdej** odpowiedzi aktualizuj współdzielony stan limitu z nagłówków `x-ratelimit-remaining` i `x-ratelimit-reset`.
+- Po **każdej** odpowiedzi REST aktualizuj współdzielony stan z nagłówków `x-ratelimit-limit`, `x-ratelimit-remaining` i `x-ratelimit-reset`. Żądania REST mają wspólną kolejkę: następne żądanie sprawdza blokadę po obsłużeniu nagłówków poprzedniego.
 - `remaining` poniżej 5% limitu (lub < 50): wstrzymaj zadania wymagające API do `reset`, status `rate_limited` (zadania czysto gitowe, czyli klonowanie i aktualizacja, działają dalej).
 - Odpowiedź `403` / `429` z `retry-after` lub `remaining == 0`: wstrzymaj do wskazanego czasu. Limit wtórny (komunikat o secondary rate limit): backoff ≥ 60 s, wykładniczo.
-- `404`: repozytorium usunięte/prywatne/przeniesione, patrz 6.4.
+- Główny budżet anonimowy nie blokuje żądań z tokenem. Blokada wynikająca z limitu wtórnego jest wspólna.
+- `401`, `403` bez limitu lub `404` na `/pulls` po udanym Git: wstrzymaj odczyt PR do ręcznej synchronizacji, ale nie wstrzymuj Git. Brak dostępu do endpointu PR nie dowodzi, że repozytorium jest niedostępne.
 
 ---
 
@@ -167,7 +168,7 @@ Pobieranie jawnie ogranicza zapis referencji do `refs/remotes/origin/*` i nie dz
 Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekcji „Zaawansowane” formularza repozytorium (formularz zawsze startuje z `clone`).
 - `localPath = null`, `managedByApp = false`; nic nie jest klonowane ani pobierane na dysk. `updateMode` i `partialClone` nie mają znaczenia.
 - Wykrywanie zmian: `git ls-remote --heads <url>` i porównanie z `state.remoteHeads` (jak w 5.3.1–5.3.2).
-- Szczegóły zmian: `compare` API (4.3); `status == "diverged"` / `"behind"` → `force_pushed`. Bez tokena samo ostrzeżenie o zmianie SHA bez szczegółów.
+- Szczegóły zmian: `compare` API (4.3); `status == "diverged"` / `"behind"` → `force_pushed`. Jeśli brak tokena, śledzenie PR jest wyłączone, API ma blokadę lub nie zwróciło porównania, zapisz zmianę SHA bez szczegółów. Repozytorium `watch` nie tworzy checkoutu; zdalne SHA i dane PR trafiają do wspólnego `state.json`.
 - Śledzenie PR działa tak samo jak w trybie `clone` (4.4).
 - Przejście `watch` → `clone` w edycji repozytorium wymaga wyboru folderu i przeprowadza klonowanie wg 5.2.
 
@@ -180,17 +181,17 @@ Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekc
 - Maks. `maxConcurrency` równoległych zadań (domyślnie 3, zakres 1–6).
 - Bazowe interwały wg priorytetu (ustawienia, min. 60 s): `high` 300 s, `normal` 1800 s, `low` 21600 s.
 - `nextCheckAt = now + interwał × mnożnik ± 10% jitter`.
-- Mnożnik adaptacyjny: po 5 kolejnych cyklach bez zmian rośnie ×1,5 do maks. ×4; reset do ×1 po wykryciu zmiany.
-- `sync_now(repoId)` ignoruje `nextCheckAt`, ale nie omija wstrzymania z powodu limitu API ani limitu równoległości. `sync_now(None)` kolejkuje wszystkie, nie uruchamia ich naraz.
+- Mnożnik adaptacyjny: po każdych 5 kolejnych cyklach bez zmian rośnie ×1,5 do maks. ×4; reset do ×1 po wykryciu zmiany. Zmiana interwału w ustawieniach kwalifikuje repozytorium do ponownego sprawdzenia przy najbliższym ticku, bez pomijania backoffu błędów.
+- `sync_now(repoId)` ignoruje `nextCheckAt`, ale nie omija blokady API, stanu `offline` ani limitu równoległości. `sync_now(None)` kolejkuje wszystkie włączone repozytoria według priorytetu. Ręczne żądanie może dołączyć do trwającego cyklu danego repozytorium zamiast uruchamiać drugi. Klony i worktree współdzielące katalog Git nie synchronizują się równolegle.
 - Po uśpieniu komputera zaległe repozytoria są obsługiwane stopniowo (limit równoległości).
 
 ### 6.2. Błędy
 - Backoff per repozytorium: po kolejnych błędach 1, 2, 4, … do 60 min (`consecutiveErrors`). Po 3 błędach status repozytorium `error`.
 - `auth_required` oraz `not_found`: wstrzymaj repozytorium do ręcznej interwencji (`lastSyncStatus` = odpowiedni kod, bez ponawiania w pętli), `not_found` zgłoś raz jako zdarzenie `repo_unavailable`.
-- Brak sieci: jeśli 3 kolejne zadania z rzędu zakończą się błędem `network`, ustaw globalny status `offline`, wstrzymaj scheduler i sprawdzaj połączenie co 30 s; po powrocie sieci wznów.
+- Brak sieci: po 3 następujących po sobie wynikach `network` ustaw globalny status `offline` i wstrzymaj uruchamianie cykli. Co 30 s wykonaj HEAD do GitHuba bez tokena i bez zmiany budżetu REST. Po odpowiedzi wznów harmonogram; zachowaj wyznaczone terminy i backoff repozytoriów.
 
 ### 6.3. Status globalny
-`app://sync-status`: `idle` | `syncing` | `error` | `offline` | `rate_limited` (z opcjonalnym `resetAt`).
+`app://sync-status` oraz `get_sync_status()` zwracają obiekt `{ status, resetAt? }`. `status`: `idle` | `syncing` | `error` | `offline` | `rate_limited`. `resetAt` to znacznik Unix w sekundach, tylko dla `rate_limited`. `offline` ma pierwszeństwo przed `rate_limited`; blokada API nie wstrzymuje Git.
 
 ### 6.4. Przeniesione/usunięte repozytorium
 Przy przekierowaniu (zmiana nazwy) dopisz ostrzeżenie do logu z nową nazwą. Nie zmieniaj konfiguracji samodzielnie.
@@ -259,7 +260,7 @@ Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny)
   }
 }
 ```
-`lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused`. `lastActivityAt` (data lub `null`) służy do sortowania listy według ostatniej wykrytej aktywności. `source` wiąże baseline z URL-em, ścieżką i zakresem gałęzi. Zmiana któregokolwiek z tych elementów rozpoczyna nowy baseline. Etap 4a nie wyznacza `nextCheckAt` ani nie aktualizuje pól PR.
+`lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused` lub `null`. `lastActivityAt` (data lub `null`) służy do sortowania listy według ostatniej wykrytej aktywności. `source` wiąże baseline z URL-em, ścieżką i zakresem gałęzi. Zmiana któregokolwiek z tych elementów rozpoczyna nowy baseline. `pullsBaselineDone` i `pullsWithoutToken` to niezależne flagi PR. `pullsPaused` oznacza wstrzymanie odczytu PR (patrz §4.5). Wyłączenie śledzenia PR czyści stan PR przy następnym udanym cyklu Git. `scheduledInterval` zapisuje użyty bazowy interwał w sekundach. Brak nowych pól nie zmienia wersji schematu; repozytoria z Etapu 4a zachowują baseline Git, a baseline PR zaczynają od nowa.
 
 ### 7.3. `events.json`
 Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj przy zapisie).
@@ -283,8 +284,9 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — `input.id` to UUID v4 generowany przed wysłaniem przez formularz, aby można było wywołać `cancel_clone(repoId)` przed otrzymaniem wyniku. Domyślnie klonuje lub podpina (`mode: "clone"`) w tle. Postęp: `app://log-entry` z `repoId`, `level: "info"` i kodem `git.clone_started` lub `git.clone_finished`.
 - `update_repository(repoId, patch) -> Result<RepoConfig, Message>` — `patch` zawiera tylko edytowalne pola wejścia; nie przyjmuje `id`, `owner`, `repo` ani `managedByApp`. Zmiana ścieżki lub trybu nie usuwa poprzednich plików. `cancel_clone(repoId)` anuluje aktywne dodanie lub edycję do momentu publikacji klonu i zapisu konfiguracji.
 - `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.
-- `sync_now(repoId: Option<String>) -> Result<(), Message>`. W Etapie 4a obsługuje tylko włączone klony. Bez ID wykonuje cykle kolejno według priorytetu. Dostępna z listy i zasobnika; nie uruchamia harmonogramu.
-- `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt }>` — daty z bieżącego zakresu śledzenia lub `null`.
+- `sync_now(repoId: Option<String>) -> Result<(), Message>` — kolejkuje włączone klony i repozytoria `watch` zgodnie z §6. Dostępna z listy i zasobnika.
+- `get_sync_status() -> { status, resetAt? }` — aktualny status harmonogramu, patrz §6.3.
+- `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt, pullsWithoutToken, pullsPaused }>` — daty z bieżącego zakresu śledzenia lub `null` oraz flagi braku tokena i blokady odczytu PR.
 - `get_sync_state_warning() -> Option<Message>` — ostrzeżenie o odczycie `state.json`.
 - `get_repo_details(repoId) -> Result<RepoDetails, Message>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
 - `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>`.
@@ -293,7 +295,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 
 ### 8.2. Zdarzenia (`app.emit`)
 - `app://close-requested` — modal zamykania.
-- `app://sync-status` — `idle` | `syncing` | `error` | `offline` | `rate_limited`.
+- `app://sync-status` — obiekt `{ status, resetAt? }`, patrz §6.3.
 - `app://repo-activity` — tablica `RepoEvent` z jednego flush `EventBatcher`.
 - `app://repo-state-changed` — `{ repoId }`, odświeżenie listy/szczegółów.
 - `app://log-entry` — pojedynczy wpis logu (zdarzenia, ostrzeżenia, postęp klonowania). Wpis synchronizacji zawiera `{repoId, repoName, at, level, code, params?}` oraz opcjonalne `event: RepoEvent`. Nie zawiera surowego stderr.

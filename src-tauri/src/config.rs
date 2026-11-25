@@ -56,7 +56,7 @@ pub enum RepoMode {
     Watch,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateMode {
     #[default]
@@ -72,7 +72,7 @@ pub enum BranchesMode {
     All,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
     High,
@@ -95,7 +95,7 @@ struct Notifications {
     batch_window_seconds: u32,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepoNotify {
     commits: bool,
@@ -115,7 +115,7 @@ impl Default for RepoNotify {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepoConfig {
     pub id: String,
@@ -145,7 +145,7 @@ pub struct AppConfig {
     pub close_behavior: CloseBehavior,
     auth_mode: AuthMode,
     pub autostart: bool,
-    max_concurrency: u8,
+    pub max_concurrency: u8,
     intervals: Intervals,
     default_mode: RepoMode,
     pub default_update_mode: UpdateMode,
@@ -178,6 +178,14 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn interval_seconds(&self, priority: Priority) -> u32 {
+        match priority {
+            Priority::High => self.intervals.high,
+            Priority::Normal => self.intervals.normal,
+            Priority::Low => self.intervals.low,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), Message> {
         if self.schema_version != SCHEMA_VERSION {
             return Err("error.config_schema".into());

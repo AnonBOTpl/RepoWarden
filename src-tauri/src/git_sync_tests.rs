@@ -279,6 +279,22 @@ async fn fetch_selected_updates_multiple_refs_without_fetching_others_or_pruning
 }
 
 #[tokio::test]
+async fn watch_can_read_head_branch_without_overwriting_origin_head() {
+    let fixture = Fixture::new();
+    let advertised = parse_heads(&format!("{}\trefs/heads/head\n", fixture.base)).unwrap();
+    assert_eq!(advertised["head"], fixture.base);
+    assert_eq!(
+        fixture
+            .checkout
+            .fetch(true, &advertised)
+            .await
+            .unwrap_err()
+            .code,
+        "error.git_tracking_head"
+    );
+}
+
+#[tokio::test]
 async fn fetch_rejects_a_ref_that_moved_after_advertisement() {
     let fixture = Fixture::new();
     fixture.commit("advertised", "advertised\n");
