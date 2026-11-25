@@ -6,7 +6,7 @@ export type BranchesMode = 'selected' | 'all'
 export type UpdateMode = 'ff-safe' | 'fetch-only'
 export const priorities = ['high', 'normal', 'low'] as const
 export type Priority = typeof priorities[number]
-export const notificationTypes = ['commits', 'pullRequests', 'forcePush', 'branches'] as const
+export const notificationTypes = ['commits', 'pullRequests', 'forcePush', 'branches', 'prPushed'] as const
 
 export interface RepositoryInput {
   url: string
@@ -47,7 +47,7 @@ export function repositoryDraft(initial: RepoConfig | null, defaultUpdateMode: U
     updateMode: initial?.updateMode ?? defaultUpdateMode,
     priority: initial?.priority ?? 'normal',
     trackPullRequests: initial?.trackPullRequests ?? true,
-    notify: { ...(initial?.notify ?? { commits: true, pullRequests: true, forcePush: true, branches: false }) },
+    notify: { ...(initial?.notify ?? { commits: true, pullRequests: true, forcePush: true, branches: false, prPushed: false }) },
     muted: initial?.muted ?? false,
     enabled: initial?.enabled ?? true,
   }

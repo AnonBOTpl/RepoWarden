@@ -2,20 +2,25 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { AlertTriangle } from 'lucide-vue-next'
 import { onMounted, onUnmounted, ref } from 'vue'
+import ActivityToast from './components/ActivityToast.vue'
 import CloseDialog from './components/CloseDialog.vue'
 import RepositoriesView from './components/RepositoriesView.vue'
 import TitleBar from './components/TitleBar.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncLog from './components/SyncLog.vue'
+import { eventMessage, type RepoEvent } from './events'
 import { applyLanguage, errorMessage, t, type Language, type Message } from './i18n'
 import { repositoryName, type RepoConfig } from './repositories'
 import { isSyncLogEntry, type LogEntry, type SyncLogEntry, type SyncStatus } from './sync'
 
 const appWindow = getCurrentWindow()
 const closeDialog = ref<InstanceType<typeof CloseDialog> | null>(null)
+const activityToast = ref<InstanceType<typeof ActivityToast> | null>(null)
 const warning = ref<Message | null>(null)
+const storageWarnings = ref<Message[]>([])
 const status = ref<SyncStatus>({ status: 'idle' })
 const ready = ref(false)
 const settingsOpen = ref(false)
@@ -30,7 +35,18 @@ let logSequence = 0
 
 function appendSyncLog(entry: LogEntry) {
   const item = { ...entry, at: entry.at ?? new Date().toISOString(), sequence: ++logSequence }
+  if (entry.event && syncLog.value.some(current => current.event?.id === entry.event?.id)) return
   syncLog.value = [item, ...syncLog.value.slice(0, logLimit - 1)]
+}
+
+async function restoreEventLog() {
+  const events = await invoke<RepoEvent[]>('get_events', { limit: logLimit, repoId: null })
+  const present = new Set(syncLog.value.map(entry => entry.event?.id))
+  const restored = events.filter(event => !present.has(event.id)).map(event => ({
+    ...eventMessage(event), level: 'info', event, sequence: ++logSequence,
+    repoId: event.repoId, repoName: event.repoName, at: event.at,
+  }))
+  syncLog.value = [...syncLog.value, ...restored].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, logLimit)
 }
 
 async function sync(repo: RepoConfig | null) {
@@ -56,6 +72,9 @@ async function sync(repo: RepoConfig | null) {
 onMounted(async () => {
   try {
     unlisten.push(await appWindow.listen('app://close-requested', () => closeDialog.value?.open()))
+    unlisten.push(await getCurrentWebviewWindow().listen<RepoEvent[]>('app://repo-activity', ({ payload }) => {
+      activityToast.value?.show(payload)
+    }))
     unlisten.push(await listen<LogEntry>('app://log-entry', ({ payload }) => {
       if (isSyncLogEntry(payload)) appendSyncLog(payload)
       else if (payload.level === 'warning') warning.value = payload
@@ -69,7 +88,9 @@ onMounted(async () => {
     if (!statusReceived) status.value = initialStatus
     applyLanguage(await invoke<Language>('get_language'))
     const stateWarning = await invoke<Message | null>('get_sync_state_warning')
-    if (stateWarning) warning.value = stateWarning
+    const eventsWarning = await invoke<Message | null>('get_events_warning')
+    storageWarnings.value = [stateWarning, eventsWarning].filter(message => message !== null)
+    await restoreEventLog()
   } catch {
     warning.value = { code: 'error.startup' }
   } finally {
@@ -96,9 +117,12 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
     @window-error="warning = $event"
   />
   <main>
-    <div v-if="warning" class="warning" role="alert">
+    <div v-if="warning || storageWarnings.length" class="warning" role="alert">
       <AlertTriangle :size="18" aria-hidden="true" />
-      <span>{{ t(warning) }}</span>
+      <div>
+        <div v-for="message in storageWarnings" :key="message.code">{{ t(message) }}</div>
+        <div v-if="warning">{{ t(warning) }}</div>
+      </div>
     </div>
     <div class="app-content">
       <SettingsView v-if="settingsOpen" ref="settingsView" @busy-change="settingsBusy = $event" />
@@ -111,5 +135,6 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
     </div>
     <SyncLog v-if="ready" :entries="syncLog" />
   </main>
+  <ActivityToast ref="activityToast" />
   <CloseDialog ref="closeDialog" @remembered="settingsView?.rememberCloseAction($event)" />
 </template>

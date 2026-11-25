@@ -24,7 +24,7 @@
       "updateMode": "ff-safe",
       "priority": "high",
       "trackPullRequests": true,
-      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false },
+      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false, "prPushed": false },
       "muted": false,
       "enabled": true
     },
@@ -42,7 +42,7 @@
       "updateMode": "ff-safe",
       "priority": "normal",
       "trackPullRequests": true,
-      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false },
+      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false, "prPushed": false },
       "muted": false,
       "enabled": true
     },
@@ -60,7 +60,7 @@
       "updateMode": "ff-safe",
       "priority": "low",
       "trackPullRequests": false,
-      "notify": { "commits": true, "pullRequests": false, "forcePush": true, "branches": true },
+      "notify": { "commits": true, "pullRequests": false, "forcePush": true, "branches": true, "prPushed": false },
       "muted": false,
       "enabled": true
     }

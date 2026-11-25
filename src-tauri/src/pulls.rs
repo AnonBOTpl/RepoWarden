@@ -45,6 +45,7 @@ pub enum PullKind {
     Merged,
     Closed,
     Reopened,
+    Pushed,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +172,7 @@ pub async fn check(
         }
     }
 
-    let changes = apply(state, prs);
+    let changes = apply(state, prs, repo.notify.pr_pushed);
     state.etags.pulls = etag;
     Ok(PullOutcome { changes, truncated })
 }
@@ -220,7 +221,7 @@ fn has_next_link(headers: &header::HeaderMap) -> bool {
         })
 }
 
-fn apply(state: &mut RepoState, prs: Vec<RemotePr>) -> Vec<PullChange> {
+fn apply(state: &mut RepoState, prs: Vec<RemotePr>, track_pushes: bool) -> Vec<PullChange> {
     let baseline = !state.pulls_baseline_done;
     let cursor = if baseline { None } else { state.pulls_cursor };
     let mut newest = cursor;
@@ -253,7 +254,15 @@ fn apply(state: &mut RepoState, prs: Vec<RemotePr>) -> Vec<PullChange> {
             && (previous.is_some()
                 || status_at.is_some_and(|status_at| cursor.is_none_or(|at| status_at > at)))
         {
-            if let Some(kind) = transition(previous.map(|pr| pr.status), pr.status) {
+            let kind = transition(previous.map(|pr| pr.status), pr.status).or_else(|| {
+                (track_pushes
+                    && pr.status == PullStatus::Open
+                    && previous.is_some_and(|old| {
+                        old.status == PullStatus::Open && old.head_sha != pr.head_sha
+                    }))
+                .then_some(PullKind::Pushed)
+            });
+            if let Some(kind) = kind {
                 changes.push(PullChange {
                     kind,
                     number,
@@ -301,7 +310,11 @@ fn prune(prs: &mut BTreeMap<u64, KnownPr>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{apply as apply_with_pushes, *};
+
+    fn apply(state: &mut RepoState, prs: Vec<RemotePr>) -> Vec<PullChange> {
+        apply_with_pushes(state, prs, false)
+    }
 
     fn pr(number: u64, seconds: i64, status: PullStatus) -> RemotePr {
         let updated_at = DateTime::from_timestamp(seconds, 0).unwrap();
@@ -403,6 +416,25 @@ mod tests {
         for number in [1, 202, 203] {
             assert!(!state.known_prs.contains_key(&number));
         }
+    }
+
+    #[test]
+    fn pushes_require_opt_in_and_an_unchanged_open_status() {
+        use PullStatus::*;
+        let mut state = RepoState::default();
+        assert!(apply_with_pushes(&mut state, vec![pr(1, 1, Open)], true).is_empty());
+        let update = |at, status, sha: &str| {
+            let mut entry = pr(1, at, status);
+            entry.head.sha = sha.into();
+            entry
+        };
+        assert!(apply(&mut state, vec![update(2, Open, "def")]).is_empty());
+        assert!(apply_with_pushes(&mut state, vec![update(3, Open, "def")], true).is_empty());
+        let events = apply_with_pushes(&mut state, vec![update(4, Open, "ghi")], true);
+        assert_eq!(events[0].kind, PullKind::Pushed);
+        let events = apply_with_pushes(&mut state, vec![update(5, Merged, "jkl")], true);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, PullKind::Merged);
     }
 
     #[test]

@@ -18,7 +18,7 @@ Aplikacja nigdy nie wykonuje akcji zapisujących na GitHubie (brak star, watch, 
 2. **Git przed API.** Zmiany gałęzi i commitów wykrywaj przez `git ls-remote` / `git fetch` (nie zużywa limitu REST API, obejmuje wszystkie gałęzie jednym wywołaniem). GitHub REST API służy tylko do Pull Requestów oraz (tylko w opcjonalnym trybie `watch`) do `compare`.
 3. **Bezpieczna aktualizacja lokalna.** Domyślnie `ff-safe`: aplikacja przesuwa lokalne gałęzie tylko wtedy, gdy jest to czysty fast-forward i nie narusza pracy użytkownika. Nie dotyka zmian w katalogu roboczym, nie tworzy lokalnych gałęzi, nie przełącza gałęzi, nie robi `reset`/`clean`/`stash`/`pull`. Alternatywa: `fetch-only` (tylko pobieranie). Szczegóły w `SPEC.md` §5.
 4. **Pierwsza synchronizacja repozytorium to baseline.** Zapisuje stan bez generowania powiadomień.
-5. **Powiadamiaj o zdarzeniach, nie o szumie.** PR generuje powiadomienie tylko przy realnej zmianie statusu (nowy, gotowy do review, merged, closed, reopened), a nie przy każdym komentarzu.
+5. **Powiadamiaj o zdarzeniach, nie o szumie.** Domyślnie PR generuje powiadomienie tylko przy realnej zmianie statusu (nowy, gotowy do review, merged, closed, reopened). Zmiany commitów w otwartym PR można włączyć osobno. Komentarze nie generują zdarzeń.
 6. **Powiadomienia są zbiorcze.** Zdarzenia z jednego cyklu trafiają do jednego powiadomienia. Pełna lista zdarzeń zawsze trafia do logu.
 7. **Harmonogram z priorytetami.** Częściej sprawdzane są ważne repozytoria, rzadziej pozostałe. Z limitem równoległości, jitterem i backoffem przy błędach.
 8. **Tokeny nigdy nie trafiają do plików konfiguracyjnych ani logów.**

@@ -1,6 +1,6 @@
 use super::{filter_overrides, redirect_override, run_process, Remote, FAILED, HEADS_TIMEOUT};
 use crate::{i18n::Message, repo_paths};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
@@ -220,7 +220,7 @@ impl Checkout {
         Ok(advertised.clone())
     }
 
-    async fn tracking(&self) -> Result<Heads, Message> {
+    pub(crate) async fn tracking(&self) -> Result<Heads, Message> {
         let output = self
             .read(&[
                 "for-each-ref",
@@ -307,18 +307,50 @@ impl Checkout {
             .trim()
             .parse()
             .map_err(|_| FAILED)?;
-        let output = self
-            .read(&[
-                "log",
-                "--no-show-signature",
-                "--encoding=UTF-8",
-                "-z",
-                "--format=%h%x00%an%x00%s",
-                "-n",
-                "5",
-                &range,
-            ])
+        let preview = self.commit_preview(&format!("{range}\n")).await?;
+        Ok(Movement::Forward { count, preview })
+    }
+
+    pub async fn recent_commits(&self, heads: &Heads) -> Result<Vec<CommitPreview>, Message> {
+        if heads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut input = String::new();
+        for sha in heads.values() {
+            if !oid(sha) {
+                return Err(FAILED.into());
+            }
+            input.push_str(sha);
+            input.push('\n');
+        }
+        self.commit_preview(&input).await
+    }
+
+    async fn commit_preview(&self, revisions: &str) -> Result<Vec<CommitPreview>, Message> {
+        let (code, output) = self
+            .command(
+                &[
+                    "log",
+                    "--no-show-signature",
+                    "--encoding=UTF-8",
+                    "-z",
+                    "--format=%h%x00%an%x00%s",
+                    "-n",
+                    "5",
+                    "--stdin",
+                ],
+                &[],
+                HEADS_TIMEOUT,
+                Some(revisions),
+                false,
+            )
             .await?;
+        if code != 0 {
+            return Err(FAILED.into());
+        }
+        if output.is_empty() {
+            return Ok(Vec::new());
+        }
         let fields: Vec<_> = output
             .strip_suffix('\0')
             .ok_or(FAILED)?
@@ -328,15 +360,14 @@ impl Checkout {
         if !extra.is_empty() {
             return Err(FAILED.into());
         }
-        let preview = previews
+        Ok(previews
             .iter()
             .map(|[sha, author, subject]| CommitPreview {
                 sha: (*sha).into(),
                 author: (*author).into(),
                 subject: (*subject).into(),
             })
-            .collect();
-        Ok(Movement::Forward { count, preview })
+            .collect())
     }
 
     pub async fn fast_forward(
@@ -529,7 +560,7 @@ fn operation_in_progress(git_dir: &Path) -> Result<bool, Message> {
     Ok(false)
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct CommitPreview {
     pub sha: String,
     pub subject: String,

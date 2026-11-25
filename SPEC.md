@@ -58,13 +58,13 @@ Dozwolone `kind`: `commits_pushed`, `force_pushed`, `branch_created`, `branch_de
 Gdy `state.repos[id].baselineDone == false`, pierwszy udany odczyt Git zapisuje `remoteHeads` i ustawia `baselineDone = true` bez zdarzeń. Pull Requesty mają osobny `pullsBaselineDone`: brak tokena, blokada API lub błąd REST nie cofają udanego cyklu Git i nie kończą baseline PR. Pierwszy udany odczyt PR zapisuje `knownPrs`, kursor i ETag bez zdarzeń.
 
 ### 3.3. Filtrowanie
-Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu) oraz `notify` (`commits`, `pullRequests`, `forcePush`, `branches`). Zdarzenia odfiltrowane trafiają tylko do logu.
+Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu) oraz `notify` (`commits`, `pullRequests`, `forcePush`, `branches`, `prPushed`). `prPushed` pozwala wykrywać i zgłaszać zmiany SHA w otwartych PR niezależnie od powiadomień o zmianach statusu. Brak pola oznacza `false`. Pozostałe zdarzenia odfiltrowane trafiają tylko do logu. Przed wysłaniem powiadomienia sprawdź bieżącą konfigurację, aby uwzględnić wyciszenie, zmianę filtrów i usunięcie repozytorium w czasie buforowania.
 
 ### 3.4. EventBatcher (powiadomienia zbiorcze)
 - Backend zbiera zdarzenia w buforze. Flush następuje po `notifications.batchWindowSeconds` (domyślnie 20 s) ciszy lub najpóźniej po 60 s od pierwszego zdarzenia w buforze.
-- Flush emituje `app://repo-activity` z **tablicą** zdarzeń.
-- Okno widoczne (`window.is_visible() == Ok(true)`): frontend pokazuje jeden zgrupowany in-app toast.
-- Okno ukryte/zminimalizowane: backend wysyła jedno powiadomienie systemowe (`app.notification().builder()`).
+- Flush emituje `app://repo-activity` z **tablicą** zdarzeń dopuszczonych do powiadomień.
+- Okno widoczne i niezminimalizowane: zdarzenie jest kierowane do głównego WebView, który pokazuje jeden zgrupowany in-app toast.
+- Okno ukryte/zminimalizowane: zdarzenie jest kierowane do aplikacji (nie do głównego WebView), a backend wysyła jedno powiadomienie systemowe (`app.notification().builder()`).
   - 1 zdarzenie: konkretny tytuł i treść.
   - więcej: tytuł „RepoWarden: N zmian w M repozytoriach”, treść to pierwsze 3 linie + „i K więcej”.
 - Każde zdarzenie, niezależnie od grupowania, trafia osobno do logu (`events.json`, `app://log-entry`).
@@ -99,7 +99,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
    - `open` → `merged`: `pr_merged`,
    - `open` → `closed`: `pr_closed`,
    - `closed` → `open`: `pr_reopened`,
-   - zmiana `head.sha` przy statusie `open`: w Etapie 4b aktualizuj stan bez zdarzenia. Przełącznik `pr_pushed` (domyślnie wyłączony) należy do Etapu 4c.
+   - zmiana `head.sha` przy utrzymanym statusie `open` i włączonym `notify.prPushed`: `pr_pushed`. Zmiana statusu ma pierwszeństwo i nie generuje drugiego zdarzenia. Przy wyłączonej opcji zapisuj SHA bez zdarzenia.
    - zmiana samego `updatedAt` (komentarze, etykiety): **brak zdarzenia**, tylko aktualizacja stanu.
 4. Mapowanie statusu: `draft == true` → `draft`; `merged_at != null` → `merged`; `state == "open"` → `open`; w przeciwnym razie `closed`.
 5. Po przetworzeniu: `pullsCursor = max(updated_at)`; przytnij `knownPrs` do 200 wpisów (najpierw zamknięte, najstarsze).
@@ -147,7 +147,7 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
    - `old` nie jest przodkiem `new` (kod 1) → `force_pushed`,
    - brak obiektu `old` lokalnie lub zbyt krótka historia płytkiego klonu → traktuj jak `commits_pushed` bez liczby i podglądu. Nie aktualizuj lokalnej gałęzi bez potwierdzenia jej własnego fast-forwardu.
 5. Zastosuj `updateMode` (5.4).
-6. Zapisz `state.json`. W Etapie 4a wyniki i zdarzenia trafiają tylko do dziennika sesji (`app://log-entry`), po udanym zapisie stanu. Buforowanie powiadomień, trwały dziennik i PR dochodzą w późniejszych etapach.
+6. Zapisz zdarzenia do `events.json`, następnie zapisz `state.json`. Po udanym zapisie obu plików wyślij wpisy `app://log-entry` i przekaż zdarzenia do `EventBatcher`. Komunikaty o przebiegu cyklu trafiają tylko do dziennika sesji.
 
 Pobieranie jawnie ogranicza zapis referencji do `refs/remotes/origin/*` i nie dziedziczy mapowania docelowych referencji z konfiguracji `origin`. Jeśli referencje po fetchu różnią się od ogłoszonych przez `ls-remote`, nie zmieniaj lokalnych gałęzi ani baseline i zgłoś konieczność ponowienia cyklu. `all` usuwa nieaktualne referencje śledzące. W `selected` brak wybranej gałęzi jest widoczny w stanie i dzienniku, lecz jej stara referencja śledząca nie jest usuwana. Jeśli referencja śledząca wymaga naprawy lub lokalna gałąź nadal pozostaje w tyle po pominiętej aktualizacji, cykl może odpowiednio pobrać dane lub ponowić fast-forward także bez nowej aktywności zdalnej.
 
@@ -228,7 +228,7 @@ Przy przekierowaniu (zmiana nazwy) dopisz ostrzeżenie do logu z nową nazwą. N
       "updateMode": "ff-safe",
       "priority": "normal",
       "trackPullRequests": true,
-      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false },
+      "notify": { "commits": true, "pullRequests": true, "forcePush": true, "branches": false, "prPushed": false },
       "muted": false,
       "enabled": true
     }
@@ -263,7 +263,7 @@ Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny)
 `lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused` lub `null`. `lastActivityAt` (data lub `null`) służy do sortowania listy według ostatniej wykrytej aktywności. `source` wiąże baseline z URL-em, ścieżką i zakresem gałęzi. Zmiana któregokolwiek z tych elementów rozpoczyna nowy baseline. `pullsBaselineDone` i `pullsWithoutToken` to niezależne flagi PR. `pullsPaused` oznacza wstrzymanie odczytu PR (patrz §4.5). Wyłączenie śledzenia PR czyści stan PR przy następnym udanym cyklu Git. `scheduledInterval` zapisuje użyty bazowy interwał w sekundach. Brak nowych pól nie zmienia wersji schematu; repozytoria z Etapu 4a zachowują baseline Git, a baseline PR zaczynają od nowa.
 
 ### 7.3. `events.json`
-Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj przy zapisie).
+Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów w kolejności od najnowszego. Dziennik synchronizacji po restarcie odtwarza zdarzenia, nie komunikaty sesyjne o przebiegu cyklu. Zdarzenia zapisuj przed aktualizacją baseline, bez względu na filtry. Bufor powiadomień nie jest odtwarzany po restarcie.
 
 ### 7.4. Zasady zapisu
 - Jeden właściciel zapisu za mutexem. Zapis atomowy: do pliku tymczasowego w tym samym katalogu, potem rename.
@@ -288,8 +288,9 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - `get_sync_status() -> { status, resetAt? }` — aktualny status harmonogramu, patrz §6.3.
 - `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt, pullsWithoutToken, pullsPaused }>` — daty z bieżącego zakresu śledzenia lub `null` oraz flagi braku tokena i blokady odczytu PR.
 - `get_sync_state_warning() -> Option<Message>` — ostrzeżenie o odczycie `state.json`.
-- `get_repo_details(repoId) -> Result<RepoDetails, Message>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
-- `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>`.
+- `get_repo_details(repoId) -> Result<RepoDetails, Message>` — `{ repoName, mode, commits, commitsWarning, pulls, trackPullRequests, pullsBaselineDone, pullsWithoutToken, pullsPaused, events }`. `clone`: do pięciu ostatnich commitów z zapisanych w stanie zdalnych SHA, a przed baseline z lokalnych referencji `origin/*` śledzonych gałęzi. Odczyt używa lokalnego Git bez pobierania. `watch`: do pięciu różnych podglądów z zapisanych zdarzeń, bez nowych zapytań REST; nie jest to pełna ani najnowsza historia gałęzi. `pulls` to lista `{ number, status, headSha, updatedAt, title }` z bieżącego stanu, od najnowszej zmiany. `events` zawiera historię przypisaną do bieżącego repozytorium.
+- `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>` — od najnowszego wpisu; `repoId = null` obejmuje całą historię.
+- `get_events_warning() -> Option<Message>` — ostrzeżenie o odczycie `events.json`.
 - `handle_close_action(action: "tray" | "exit", remember: bool) -> Result<(), Message>`.
 - `get_language() -> Language`, `set_language(preference: String) -> Result<Language, Message>` (patrz §10).
 

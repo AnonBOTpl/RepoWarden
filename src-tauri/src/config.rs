@@ -98,10 +98,12 @@ struct Notifications {
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepoNotify {
-    commits: bool,
-    pull_requests: bool,
-    force_push: bool,
-    branches: bool,
+    pub commits: bool,
+    pub pull_requests: bool,
+    pub force_push: bool,
+    pub branches: bool,
+    #[serde(default)]
+    pub pr_pushed: bool,
 }
 
 impl Default for RepoNotify {
@@ -111,6 +113,7 @@ impl Default for RepoNotify {
             pull_requests: true,
             force_push: true,
             branches: false,
+            pr_pushed: false,
         }
     }
 }
@@ -178,6 +181,10 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn batch_window_seconds(&self) -> u32 {
+        self.notifications.batch_window_seconds
+    }
+
     pub fn interval_seconds(&self, priority: Priority) -> u32 {
         match priority {
             Priority::High => self.intervals.high,

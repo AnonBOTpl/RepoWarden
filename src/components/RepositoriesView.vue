@@ -2,10 +2,11 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { AlertTriangle, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
 import type { SyncActivity } from '../sync'
+import RepositoryDetails from './RepositoryDetails.vue'
 import RepositoryEditor from './RepositoryEditor.vue'
 import RepositoryRemoval from './RepositoryRemoval.vue'
 
@@ -23,6 +24,8 @@ const toggling = ref(false)
 const query = ref('')
 const order = ref<'name' | 'priority' | 'activity'>('name')
 const page = ref(1)
+const details = shallowRef<RepoConfig | null>(null)
+let detailsOpener: HTMLElement | null = null
 const modal = shallowRef<{ kind: 'editor'; repo: RepoConfig | null } | { kind: 'remove'; repo: RepoConfig } | null>(null)
 const compareName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
 let unlisten: UnlistenFn | undefined
@@ -114,6 +117,19 @@ function closeModal() {
   if (document.activeElement === document.body) title.value?.focus()
 }
 
+function openDetails(repo: RepoConfig, event: MouseEvent) {
+  detailsOpener = event.currentTarget as HTMLElement
+  details.value = repo
+}
+
+async function closeDetails() {
+  details.value = null
+  await nextTick()
+  if (detailsOpener?.isConnected) detailsOpener.focus()
+  if (document.activeElement === document.body) title.value?.focus()
+  detailsOpener = null
+}
+
 async function toggle(repo: RepoConfig) {
   if (toggling.value) return
   toggling.value = true
@@ -131,7 +147,8 @@ async function toggle(repo: RepoConfig) {
 </script>
 
 <template>
-  <section class="repos-view" aria-labelledby="repos-title">
+  <RepositoryDetails v-if="details" :repo-id="details.id" :repo-name="repositoryName(details)" @back="closeDetails" />
+  <section v-show="!details" class="repos-view" aria-labelledby="repos-title">
     <header class="repos-header">
       <div>
         <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
@@ -194,6 +211,7 @@ async function toggle(repo: RepoConfig) {
               :disabled="toggling || props.syncing"
               @click="emit('sync', repo)"
             >{{ t('sync.repo') }}</button>
+            <button type="button" class="repo-button" :aria-label="t('details.open_named', { name: repositoryName(repo) })" @click="openDetails(repo, $event)">{{ t('details.open') }}</button>
             <button type="button" class="repo-button" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
             <button type="button" class="repo-button" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
             <button type="button" class="repo-button" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>

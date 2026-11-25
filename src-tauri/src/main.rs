@@ -2,6 +2,8 @@
 
 mod auth;
 mod config;
+mod details;
+mod events;
 mod git;
 mod i18n;
 mod pulls;
@@ -287,6 +289,7 @@ fn main() {
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             let sync = SyncState::open(&directory);
+            let history = events::EventHistory::open(&directory);
             let config = ConfigStore::open(directory);
             let locale = effective(&config.language());
             create_tray(app.handle(), locale)?;
@@ -300,9 +303,12 @@ fn main() {
             }
             app.manage(config);
             app.manage(sync);
+            app.manage(history);
+            app.manage(events::EventBatcher::default());
             app.manage(RepoOperations::default());
             app.manage(auth::GitHub::new().map_err(|error| std::io::Error::other(error.code))?);
             app.manage(scheduler::Scheduler::default());
+            events::start(app.handle().clone());
             scheduler::start(app.handle().clone());
             Ok(())
         })
@@ -346,7 +352,10 @@ fn main() {
             sync_now,
             get_sync_activity,
             get_sync_status,
-            get_sync_state_warning
+            get_sync_state_warning,
+            events::get_events,
+            events::get_events_warning,
+            details::get_repo_details
         ])
         .run(tauri::generate_context!())
         .expect("Could not start the Tauri runtime");

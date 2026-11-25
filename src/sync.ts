@@ -1,3 +1,4 @@
+import type { RepoEvent } from './events'
 import type { Message } from './i18n'
 import type { GlobalStatus } from './settings'
 
@@ -10,6 +11,7 @@ export type LogEntry = Message & {
   repoId?: string
   repoName?: string
   at?: string
+  event?: RepoEvent
 }
 
 export type SyncLogEntry = LogEntry & { sequence: number; at: string }

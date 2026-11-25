@@ -1,6 +1,7 @@
 use crate::{
     auth::{self, GitHub},
     config::{AuthMode, BranchesMode, ConfigStore, RepoConfig, RepoMode, UpdateMode},
+    events::{EventBatcher, EventHistory},
     git::{
         self,
         sync::{Checkout, CommitPreview, Heads, Movement},
@@ -19,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     CommitsPushed,
     ForcePushed,
     BranchCreated,
@@ -31,29 +32,30 @@ enum Kind {
     PrMerged,
     PrClosed,
     PrReopened,
+    PrPushed,
     RepoUnavailable,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RepoEvent {
-    id: String,
-    repo_id: String,
-    repo_name: String,
-    kind: Kind,
+pub(crate) struct RepoEvent {
+    pub(crate) id: String,
+    pub(crate) repo_id: String,
+    pub(crate) repo_name: String,
+    pub(crate) kind: Kind,
     branch: Option<String>,
     pr_number: Option<u64>,
     title: Option<String>,
     count: Option<u64>,
     old_sha: Option<String>,
     new_sha: Option<String>,
-    commits_preview: Vec<CommitPreview>,
+    pub(crate) commits_preview: Vec<CommitPreview>,
     url: Option<String>,
-    at: DateTime<Utc>,
+    pub(crate) at: DateTime<Utc>,
 }
 
 impl RepoEvent {
-    fn new(
+    pub(crate) fn new(
         repo: &RepoConfig,
         kind: Kind,
         branch: Option<&str>,
@@ -87,6 +89,7 @@ impl RepoEvent {
             PullKind::Merged => Kind::PrMerged,
             PullKind::Closed => Kind::PrClosed,
             PullKind::Reopened => Kind::PrReopened,
+            PullKind::Pushed => Kind::PrPushed,
         };
         let mut event = Self::new(repo, kind, None, None, None, at);
         event.pr_number = Some(change.number);
@@ -99,7 +102,7 @@ impl RepoEvent {
         event
     }
 
-    fn message(&self, watch: bool) -> Message {
+    pub(crate) fn message(&self, watch: bool) -> Message {
         let branch = |code| Message::with(code, "branch", self.branch.clone().unwrap_or_default());
         let pull = |code| {
             let mut message = Message::with(code, "number", self.pr_number.unwrap_or_default());
@@ -114,7 +117,9 @@ impl RepoEvent {
                 message.params.insert("count", count.into());
                 message
             }
-            (Kind::CommitsPushed, None) if watch => {
+            (Kind::CommitsPushed, None)
+                if watch && self.old_sha.is_some() && self.new_sha.is_some() =>
+            {
                 let mut message = branch("sync.watch_sha_changed");
                 for (key, sha) in [("old", &self.old_sha), ("new", &self.new_sha)] {
                     if let Some(sha) = sha {
@@ -137,6 +142,7 @@ impl RepoEvent {
             (Kind::PrMerged, _) => pull("sync.pr_merged"),
             (Kind::PrClosed, _) => pull("sync.pr_closed"),
             (Kind::PrReopened, _) => pull("sync.pr_reopened"),
+            (Kind::PrPushed, _) => pull("sync.pr_pushed"),
             (Kind::RepoUnavailable, _) => "sync.repo_unavailable".into(),
         }
     }
@@ -245,7 +251,7 @@ fn detect(
     events
 }
 
-fn selected_heads(repo: &RepoConfig, mut heads: Heads) -> Result<Heads, Message> {
+pub(crate) fn selected_heads(repo: &RepoConfig, mut heads: Heads) -> Result<Heads, Message> {
     if repo.branches_mode == BranchesMode::Selected {
         if repo.selected_branches.is_empty() {
             return Err("error.repo_branches".into());
@@ -597,10 +603,24 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
         return Err("error.repo_busy".into());
     }
     state.schedule(at, configured.interval_seconds(repo.priority), limited);
+    // Never advance a baseline past events that failed to reach durable history.
+    if let Err(error) = app.state::<EventHistory>().record(&events) {
+        log(app, repo, "error", error.clone(), None);
+        let mut previous = store.get(repo);
+        previous.failure(at, &error);
+        previous.schedule(at, configured.interval_seconds(repo.priority), None);
+        if let Err(save_error) = store.save(&repo.id, previous, &configured.repositories) {
+            log(app, repo, "error", save_error, None);
+        }
+        repositories::changed(app, &repo.id);
+        return Err(error);
+    }
     if let Err(error) = store.save(&repo.id, state, &configured.repositories) {
         log(app, repo, "error", error.clone(), None);
         return Err(error);
     }
+    app.state::<EventBatcher>()
+        .submit(repo, configured.batch_window_seconds(), &events);
     for event in events {
         log(app, repo, "info", event.message(watch), Some(event));
     }

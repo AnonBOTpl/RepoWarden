@@ -410,6 +410,10 @@ async fn movement_reports_total_and_latest_five_commits_then_detects_rewrite() {
     );
     assert_eq!(&fixture.head("HEAD"), previous);
     assert_eq!(fixture.file(), b"line 6\n");
+    let recent = fixture.checkout.recent_commits(&heads).await.unwrap();
+    assert_eq!(recent[0].sha, rewritten[..12]);
+    assert_eq!(recent[0].subject, "replacement history");
+    assert!(recent.iter().all(|commit| commit.subject != "change 6"));
 }
 
 #[tokio::test]
