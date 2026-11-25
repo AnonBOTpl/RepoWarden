@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronRight } from 'lucide-vue-next'
 import { formatDate, t } from '../i18n'
 import type { SyncLogEntry } from '../sync'
 
@@ -12,9 +13,15 @@ function levelLabel(level: string) {
 </script>
 
 <template>
-  <section class="sync-log" aria-labelledby="sync-log-title">
-    <h2 id="sync-log-title">{{ t('sync.log_title') }}</h2>
-    <p v-if="!props.entries.length">{{ t('sync.log_empty') }}</p>
+  <details class="sync-log">
+    <summary>
+      <ChevronRight class="log-chevron" :size="16" aria-hidden="true" />
+      <span id="sync-log-title">{{ t('sync.log_title') }}</span>
+      <span v-if="props.entries[0]" class="log-preview" :data-level="props.entries[0].level">
+        {{ props.entries[0].repoName ? `${props.entries[0].repoName}: ` : '' }}{{ t(props.entries[0]) }}
+      </span>
+    </summary>
+    <p v-if="!props.entries.length" class="log-empty">{{ t('sync.log_empty') }}</p>
     <div v-else class="log-scroll" role="region" aria-labelledby="sync-log-title" tabindex="0">
       <ol>
         <li v-for="entry in props.entries" :key="entry.sequence">
@@ -27,13 +34,25 @@ function levelLabel(level: string) {
         </li>
       </ol>
     </div>
-  </section>
+  </details>
 </template>
 
 <style scoped>
-.sync-log { grid-row: 3; width: min(100%, 900px); justify-self: center; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-h2 { margin: 0 0 8px; font-size: 17px; }
-.log-scroll { max-height: min(180px, 24vh); overflow: auto; }
+.sync-log { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+summary { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 6px 12px; border-radius: 8px; cursor: pointer; list-style: none; font-weight: 600; }
+summary:hover { background: var(--surface-hover); }
+summary::-webkit-details-marker { display: none; }
+.log-chevron { flex: none; color: var(--muted); }
+.sync-log[open] .log-chevron { transform: rotate(90deg); }
+.log-preview { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .85rem; font-weight: 400; }
+.sync-log[open] .log-preview { display: none; }
+.log-scroll { max-height: min(180px, 20vh); padding: 0 12px; overflow: auto; }
+.log-empty { margin: 0; padding: 2px 12px 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  summary { transition: background-color 110ms ease; }
+  .log-chevron { transition: transform 150ms ease-out; }
+  .sync-log[open] .log-scroll, .sync-log[open] .log-empty { animation: view-in 150ms ease-out; }
+}
 ol { margin: 0; padding: 0; list-style: none; }
 li { padding: 8px 0; overflow-wrap: anywhere; }
 li + li { border-top: 1px solid var(--line); }

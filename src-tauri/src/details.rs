@@ -53,11 +53,14 @@ pub async fn get_repo_details(app: AppHandle, repo_id: String) -> Result<RepoDet
     let repo_name = format!("{}/{}", repo.owner, repo.repo);
     let mut events = app.state::<EventHistory>().get(usize::MAX, Some(&repo.id));
     events.retain(|event| event.repo_name.eq_ignore_ascii_case(&repo_name));
-    let (commits, commits_warning) = match repo.mode {
-        RepoMode::Watch => (watch_previews(&events), None),
-        RepoMode::Clone => match checkout_previews(&app, &repo, &state).await {
-            Ok(commits) => (commits, None),
-            Err(error) => (Vec::new(), Some(error)),
+    let (commits, commits_warning) = match repo.validate_branches() {
+        Err(error) => (Vec::new(), Some(error)),
+        Ok(()) => match repo.mode {
+            RepoMode::Watch => (watch_previews(&events), None),
+            RepoMode::Clone => match checkout_previews(&app, &repo, &state).await {
+                Ok(commits) => (commits, None),
+                Err(error) => (Vec::new(), Some(error)),
+            },
         },
     };
     let mut pulls = Vec::new();

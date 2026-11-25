@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { AlertTriangle } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ActivityToast from './components/ActivityToast.vue'
 import CloseDialog from './components/CloseDialog.vue'
 import RepositoriesView from './components/RepositoriesView.vue'
@@ -12,8 +12,8 @@ import TitleBar from './components/TitleBar.vue'
 import SettingsView from './components/SettingsView.vue'
 import SyncLog from './components/SyncLog.vue'
 import { eventMessage, type RepoEvent } from './events'
-import { applyLanguage, errorMessage, t, type Language, type Message } from './i18n'
-import { repositoryName, type RepoConfig } from './repositories'
+import { applyLanguage, formatDate, t, type Language, type Message } from './i18n'
+import { repositoryError, repositoryName, type RepoConfig } from './repositories'
 import { isSyncLogEntry, type LogEntry, type SyncLogEntry, type SyncStatus } from './sync'
 
 const appWindow = getCurrentWindow()
@@ -22,6 +22,12 @@ const activityToast = ref<InstanceType<typeof ActivityToast> | null>(null)
 const warning = ref<Message | null>(null)
 const storageWarnings = ref<Message[]>([])
 const status = ref<SyncStatus>({ status: 'idle' })
+const syncNotice = computed(() => {
+  if (status.value.status === 'offline') return t('sync.offline_resume')
+  if (status.value.status !== 'rate_limited') return null
+  const reset = status.value.resetAt
+  return reset ? t('status.rate_reset', { date: formatDate(new Date(reset * 1000)) }) : t('error.rate_limit')
+})
 const ready = ref(false)
 const settingsOpen = ref(false)
 const settingsBusy = ref(false)
@@ -56,7 +62,7 @@ async function sync(repo: RepoConfig | null) {
   try {
     await invoke('sync_now', { repoId: repo?.id ?? null })
   } catch (reason) {
-    const message = errorMessage(reason, 'error.sync_failed')
+    const message = repositoryError(reason, 'error.sync_failed')
     const logged = syncLog.value.some(entry => entry.sequence > start && (entry.level === 'error' || entry.level === 'warning') &&
       entry.code === message.code && (!repo || entry.repoId === repo.id))
     if (!logged) appendSyncLog({
@@ -117,11 +123,14 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
     @window-error="warning = $event"
   />
   <main>
-    <div v-if="warning || storageWarnings.length" class="warning" role="alert">
+    <div v-if="warning || storageWarnings.length || syncNotice" class="warning">
       <AlertTriangle :size="18" aria-hidden="true" />
       <div>
-        <div v-for="message in storageWarnings" :key="message.code">{{ t(message) }}</div>
-        <div v-if="warning">{{ t(warning) }}</div>
+        <div v-if="warning || storageWarnings.length" role="alert">
+          <div v-for="message in storageWarnings" :key="message.code">{{ t(message) }}</div>
+          <div v-if="warning">{{ t(warning) }}</div>
+        </div>
+        <div v-if="syncNotice" role="status">{{ syncNotice }}</div>
       </div>
     </div>
     <div class="app-content">
@@ -133,8 +142,10 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
         @sync="sync"
       />
     </div>
-    <SyncLog v-if="ready" :entries="syncLog" />
+    <div class="activity-dock">
+      <ActivityToast ref="activityToast" />
+      <SyncLog v-if="ready" :entries="syncLog" />
+    </div>
   </main>
-  <ActivityToast ref="activityToast" />
   <CloseDialog ref="closeDialog" @remembered="settingsView?.rememberCloseAction($event)" />
 </template>

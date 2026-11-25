@@ -26,8 +26,8 @@ async function run(action: () => Promise<void>) {
     </div>
     <div class="drag-space" data-tauri-drag-region></div>
     <span class="status" :data-status="status" role="status" :aria-label="t('window.status')"
-      :title="resetAt ? t('status.rate_reset', { date: formatDate(new Date(resetAt * 1000)) }) : undefined">
-      <span class="status-dot" aria-hidden="true"></span> {{ t(`status.${status}`) }}
+      :title="resetAt ? t('status.rate_reset', { date: formatDate(new Date(resetAt * 1000)) }) : t(`status.${status}`)">
+      <span class="status-dot" aria-hidden="true"></span><span class="status-text">{{ t(`status.${status}`) }}</span>
     </span>
     <button type="button" class="window-button settings-button" :title="t('settings.title')" :aria-label="t('settings.title')"
       :aria-pressed="settingsOpen" :disabled="settingsBusy" @click="emit('toggleSettings')">

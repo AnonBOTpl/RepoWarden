@@ -11,6 +11,9 @@ use tokio::{
 };
 
 pub const CANCELLED: &str = "error.git_cancelled";
+pub const REDIRECT: &str = "error.git_redirect";
+pub const REDIRECT_NAMED: &str = "error.git_redirect_named";
+pub(crate) const MOVE_CANDIDATE: &str = "git.move_candidate";
 const FAILED: &str = "error.git_failed";
 const HEADS_TIMEOUT: Duration = Duration::from_secs(60);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -53,18 +56,21 @@ impl<'a> Remote<'a> {
             }
             repo
         };
-        let name = |s: &str| {
-            !s.is_empty()
-                && !s.starts_with('-')
-                && s != "."
-                && s != ".."
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        };
-        if !name(owner) || !name(repo) {
+        if !Self::valid_name(owner) || !Self::valid_name(repo) {
             return Err("error.repo_url".into());
         }
         Ok(Self { owner, repo, ssh })
+    }
+
+    pub(crate) fn valid_name(value: &str) -> bool {
+        !value.is_empty()
+            && value.len() <= 100
+            && !value.starts_with('-')
+            && value != "."
+            && value != ".."
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
     }
 
     pub fn url(&self) -> String {
@@ -300,8 +306,22 @@ fn child_job(child: &tokio::process::Child) -> io::Result<std::os::windows::io::
 
 fn error_code(stderr: &str) -> &'static str {
     let error = stderr.to_ascii_lowercase();
+    let http_status = error.lines().find_map(|line| {
+        let failure = line.strip_prefix("fatal: unable to access '")?;
+        let (url, status) = failure.rsplit_once("': the requested url returned error: ")?;
+        if !url.starts_with("https://github.com/")
+            || Remote::parse(url.trim_end_matches('/')).is_err()
+        {
+            return None;
+        }
+        status.parse::<u16>().ok()
+    });
     if error.contains("dubious ownership") || error.contains("safe.directory") {
         "error.git_dubious"
+    } else if matches!(http_status, Some(301 | 308)) {
+        MOVE_CANDIDATE
+    } else if matches!(http_status, Some(302 | 303 | 307)) {
+        REDIRECT
     } else if [
         "could not resolve host",
         "could not resolve hostname",
@@ -311,34 +331,37 @@ fn error_code(stderr: &str) -> &'static str {
         "connection reset",
         "ssl certificate",
         "network is unreachable",
+        "could not resolve proxy",
+        "operation timed out",
     ]
     .iter()
     .any(|text| error.contains(text))
     {
         "error.git_network"
-    } else if [
-        "repository not found",
-        "not found",
-        "does not appear to be a git repository",
-    ]
-    .iter()
-    .any(|text| error.contains(text))
-    {
-        "error.git_not_found"
-    } else if [
-        "authentication failed",
-        "terminal prompts disabled",
-        "could not read username",
-        "permission denied (publickey)",
-        "invalid username or token",
-        "host key verification failed",
-        "403",
-        "401",
-    ]
-    .iter()
-    .any(|text| error.contains(text))
+    } else if matches!(http_status, Some(401 | 403))
+        || [
+            "authentication failed",
+            "terminal prompts disabled",
+            "could not read username",
+            "permission denied (publickey)",
+            "invalid username or token",
+            "host key verification failed",
+        ]
+        .iter()
+        .any(|text| error.contains(text))
     {
         "error.git_auth"
+    } else if matches!(http_status, Some(404 | 410))
+        || [
+            "repository not found",
+            "does not appear to be a git repository",
+        ]
+        .iter()
+        .any(|text| error.contains(text))
+    {
+        "error.git_not_found"
+    } else if error.contains("permission denied") || error.contains("access is denied") {
+        "error.repo_path_access"
     } else {
         FAILED
     }
@@ -575,6 +598,36 @@ mod tests {
             "owner/%2e%2e",
         ] {
             assert!(Remote::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn error_classification_distinguishes_redirects_access_and_network() {
+        for (status, code) in [
+            (301, MOVE_CANDIDATE),
+            (308, MOVE_CANDIDATE),
+            (302, REDIRECT),
+            (307, REDIRECT),
+            (404, "error.git_not_found"),
+            (410, "error.git_not_found"),
+        ] {
+            let stderr = format!("fatal: unable to access 'https://github.com/owner/repo.git/': The requested URL returned error: {status}");
+            assert_eq!(error_code(&stderr), code);
+        }
+        for (stderr, code) in [
+            ("The requested URL returned error: 301", FAILED),
+            (
+                "fatal: repository not found\nfatal: could not read Username",
+                "error.git_auth",
+            ),
+            (
+                "fatal: cannot create directory: Permission denied",
+                "error.repo_path_access",
+            ),
+            ("fatal: could not resolve proxy", "error.git_network"),
+            ("fatal: file 40323 not found", FAILED),
+        ] {
+            assert_eq!(error_code(stderr), code);
         }
     }
 

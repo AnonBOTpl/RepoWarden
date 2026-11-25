@@ -43,9 +43,9 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 
 - **Motyw:** ciemny, „miękki nowoczesny desktop” (grafity/czernie, subtelne obramowania i kontrasty, bez sztucznych gradientów).
 - **Gęstość informacji:** niska. Spokojny układ, niewiele elementów na widoku, duże odstępy.
-- **Rozmiar okna:** domyślnie 1080 × 760 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Zachowaj przewijanie przy ręcznym zmniejszeniu okna.
+- **Rozmiar okna:** domyślnie 1160 × 820 pikseli logicznych, z ograniczeniem do obszaru roboczego ekranu. Przy mniejszym oknie zachowaj przewijanie bez poziomego przepełnienia. Dziennik zajmuje pełną wysokość panelu dopiero po rozwinięciu. Toasty pojawiają się pod treścią, bez zasłaniania listy.
 - **Własny pasek tytułu:** przyciski minimalizuj / maksymalizuj / zamknij, wskaźnik statusu (`idle`, `syncing`, `error`, `offline`, `rate_limited`), przycisk ustawień.
-- **Animacje:** płynne przejścia widoków i paneli, subtelna animacja synchronizacji, płynne pojawianie się toastów. Bez spowalniania interakcji.
+- **Animacje:** krótkie przejścia widoków, paneli i toastów, subtelny puls tylko przy synchronizacji, zmiana koloru przy najechaniu. Bez opóźniania akcji. Przy `prefers-reduced-motion: reduce` pozostają statyczne sygnały stanu.
 - **Lista repozytoriów:** przy dużej liczbie (setki) musi być wydajna: wyszukiwanie/filtr po nazwie, sortowanie (ostatnia aktywność, nazwa, priorytet), wirtualizacja lub paginacja listy.
 
 ## 6. Zachowanie okna, tray i powiadomień

@@ -253,9 +253,7 @@ fn detect(
 
 pub(crate) fn selected_heads(repo: &RepoConfig, mut heads: Heads) -> Result<Heads, Message> {
     if repo.branches_mode == BranchesMode::Selected {
-        if repo.selected_branches.is_empty() {
-            return Err("error.repo_branches".into());
-        }
+        repo.validate_branches()?;
         let selected: BTreeSet<_> = repo.selected_branches.iter().collect();
         heads.retain(|name, _| selected.contains(name));
     }
@@ -300,6 +298,12 @@ async fn clone_cycle(
             .await
         {
             outcomes.push(error);
+        }
+        if let Some(redirect) = outcomes
+            .iter()
+            .find(|outcome| matches!(outcome.code, git::REDIRECT | git::MOVE_CANDIDATE))
+        {
+            return Err(redirect.clone());
         }
     }
     Ok((heads, events, outcomes))
@@ -399,20 +403,21 @@ async fn compare_events(
                 let error = Message::from(error);
                 let stop = matches!(
                     error.code,
-                    "error.rate_limit" | "error.invalid_token" | "error.network"
+                    "error.rate_limit"
+                        | "error.invalid_token"
+                        | "error.network"
+                        | "error.api_redirect"
+                        | "error.api_redirect_named"
+                        | "error.api_redirect_temporary"
+                        | "error.api_forbidden"
                 );
                 if error.code != "error.rate_limit" {
                     // A missing comparison may mean GitHub no longer has the old SHA.
-                    outcomes.push(
-                        if matches!(
-                            error.code,
-                            "error.api_redirect" | "error.api_redirect_named"
-                        ) {
-                            error
-                        } else {
-                            "sync.compare_unavailable".into()
-                        },
-                    );
+                    outcomes.push(if stop {
+                        error
+                    } else {
+                        "sync.compare_unavailable".into()
+                    });
                 }
                 if stop {
                     break;
@@ -421,7 +426,16 @@ async fn compare_events(
             }
         };
         match response.json::<Comparison>().await {
-            Ok(comparison) => comparison.enrich(event),
+            Ok(mut comparison) => {
+                for entry in &mut comparison.commits {
+                    auth::scrub_secret(&mut entry.sha, token);
+                    auth::scrub_secret(&mut entry.commit.message, token);
+                    if let Some(author) = &mut entry.commit.author {
+                        auth::scrub_secret(&mut author.name, token);
+                    }
+                }
+                comparison.enrich(event);
+            }
             Err(_) => outcomes.push("sync.compare_unavailable".into()),
         }
     }
@@ -467,9 +481,15 @@ async fn api_cycle(
     };
     if compare
         && api.reset_at().is_none()
-        && !pulls
-            .as_ref()
-            .is_err_and(|error| error.code == "error.invalid_token")
+        && !pulls.as_ref().is_err_and(|error| {
+            matches!(
+                error.code,
+                "error.invalid_token"
+                    | "error.api_redirect"
+                    | "error.api_redirect_named"
+                    | "error.api_redirect_temporary"
+            )
+        })
     {
         compare_events(api, remote, &token, events, outcomes).await;
     }
@@ -487,18 +507,28 @@ async fn api_cycle(
             );
         }
         Ok(None) => {}
-        Err(error)
-            if matches!(
-                error.code,
-                "error.invalid_token" | "error.api_forbidden" | "error.api_not_found"
-            ) =>
-        {
-            state.pulls_paused = true;
-            outcomes.push(error);
-            outcomes.push("sync.pulls_paused".into());
-        }
-        Err(error) => return Err(error),
+        Err(error) => handle_pull_failure(state, outcomes, error)?,
     }
+    Ok(())
+}
+
+fn handle_pull_failure(
+    state: &mut RepoState,
+    outcomes: &mut Vec<Message>,
+    error: Message,
+) -> Result<(), Message> {
+    if !matches!(
+        error.code,
+        "error.invalid_token"
+            | "error.api_forbidden"
+            | "error.api_not_found"
+            | "error.api_redirect_named"
+    ) {
+        return Err(error);
+    }
+    state.pulls_paused = true;
+    outcomes.push(error);
+    outcomes.push("sync.pulls_paused".into());
     Ok(())
 }
 
@@ -534,7 +564,10 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
     let watch = repo.mode == RepoMode::Watch;
     let mut events = Vec::new();
     let mut outcomes = Vec::new();
-    let git_result = if watch {
+    let git_result = if let Err(error) = repo.validate_branches() {
+        drop(gate);
+        Err(error)
+    } else if watch {
         drop(gate);
         async {
             let heads = selected_heads(repo, git::remote_heads(&remote, None).await?)?;
@@ -564,7 +597,7 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
             state.update_heads(Utc::now(), heads, !events.is_empty());
             api_result
         }
-        Err(error) => Err(error),
+        Err(error) => Err(api.explain_git_error(&remote, error).await),
     };
     let at = Utc::now();
     if result
@@ -637,7 +670,10 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
         Err(error) => {
             let level = if matches!(
                 error.code,
-                "error.api_redirect" | "error.api_redirect_named"
+                git::REDIRECT
+                    | git::REDIRECT_NAMED
+                    | "error.api_redirect"
+                    | "error.api_redirect_temporary"
             ) {
                 "warning"
             } else {
@@ -654,6 +690,21 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_temporary_pull_redirect_does_not_pause_pull_tracking() {
+        let mut state = RepoState::default();
+        let mut warnings = Vec::new();
+        let error = handle_pull_failure(
+            &mut state,
+            &mut warnings,
+            "error.api_redirect_temporary".into(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "error.api_redirect_temporary");
+        assert!(!state.pulls_paused);
+        assert!(warnings.is_empty());
+    }
 
     #[test]
     fn watch_reports_sha_changes_without_details_and_enriches_only_changed_heads() {

@@ -58,6 +58,7 @@ export function repositoryError(reason: unknown, fallback: string): Message {
   // Forward only parameters emitted by known domain errors, never raw Git output.
   const param = (() => {
     switch (message.code) {
+      case 'error.git_redirect_named': return 'name'
       case 'error.repo_branch_missing': return 'branch'
       case 'error.repo_cloned_unsaved':
       case 'error.repo_delete_restore':
@@ -70,6 +71,9 @@ export function repositoryError(reason: unknown, fallback: string): Message {
     return { code: fallback }
   }
   const value = (reason.params as Record<string, unknown>)[param]
+  if (param === 'name' && (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(value))) {
+    return { code: 'error.git_redirect' }
+  }
   return typeof value === 'string' ? { ...message, params: { [param]: value } } : { code: fallback }
 }
 

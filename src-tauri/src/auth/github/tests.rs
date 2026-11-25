@@ -45,7 +45,12 @@ fn serve(replies: Vec<Reply>) -> (GitHub, JoinHandle<()>) {
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
-                authorized |= line.trim_end() == "authorization: Bearer fixture";
+                if let Some((name, value)) = line.trim_end().split_once(':') {
+                    if name.eq_ignore_ascii_case("authorization") {
+                        assert_eq!(value.trim(), "Bearer fixture");
+                        authorized = true;
+                    }
+                }
                 conditional |= line.trim_end() == "if-none-match: W/\"cached\"";
             }
             assert_eq!(authorized, reply.authenticated);
@@ -294,6 +299,28 @@ fn distinguishes_primary_and_secondary_throttling_from_forbidden() {
 }
 
 #[test]
+fn verification_reports_the_anonymous_reset_without_blocking_authenticated_requests() {
+    let reset = now() + 300;
+    let (api, server) = serve(vec![
+        Reply {
+            headers: limits(0, 60, reset),
+            authenticated: false,
+            ..reply("GET /rate_limit", "403 Forbidden")
+        },
+        reply("GET /user", "200 OK"),
+    ]);
+    tauri::async_runtime::block_on(async {
+        let result = api.verify(super::super::Source::None, None, None).await;
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["rateLimitReset"], reset);
+        assert_eq!(json["error"][0]["code"], RATE_LIMIT);
+        assert_eq!(api.reset_at(), None);
+        assert!(api.get("/user", &[], Some("fixture"), None).await.is_ok());
+    });
+    server.join().unwrap();
+}
+
+#[test]
 fn retry_after_accepts_an_http_date_and_checks_the_absolute_reserve() {
     let mut headers = header::HeaderMap::new();
     headers.insert(
@@ -308,6 +335,117 @@ fn retry_after_accepts_an_http_date_and_checks_the_absolute_reserve() {
         ..RateHeaders::default()
     }
     .below_reserve());
+}
+
+#[test]
+fn git_move_checks_the_public_site_without_credentials_or_budget_changes() {
+    let (api, server) = serve(vec![
+        Reply {
+            headers: format!(
+                "Location: /new-owner/new-name\r\n{}",
+                limits(0, 60, now() + 300)
+            ),
+            authenticated: false,
+            ..reply("HEAD /old-owner/old-name", "301 Moved Permanently")
+        },
+        Reply {
+            headers: "Location: https://elsewhere.example/new-owner/new-name\r\n".into(),
+            authenticated: false,
+            ..reply("HEAD /old-owner/old-name", "301 Moved Permanently")
+        },
+        Reply {
+            headers: "Location: /new-owner/new-name\r\n".into(),
+            authenticated: false,
+            ..reply("HEAD /old-owner/old-name", "307 Temporary Redirect")
+        },
+    ]);
+    let remote = git::Remote::parse("old-owner/old-name").unwrap();
+    let request = api.base.join("/old-owner/old-name").unwrap();
+    tauri::async_runtime::block_on(async {
+        let warning = api
+            .repository_move_at(request.clone(), &remote)
+            .await
+            .unwrap();
+        assert_eq!(warning.code, git::REDIRECT_NAMED);
+        assert_eq!(warning.params["name"], "new-owner/new-name");
+        for _ in 0..2 {
+            assert!(api
+                .repository_move_at(request.clone(), &remote)
+                .await
+                .is_none());
+        }
+        assert_eq!(api.reset_for(false), None);
+        assert_eq!(api.reset_at(), None);
+    });
+    server.join().unwrap();
+}
+
+#[test]
+fn pulls_do_not_follow_temporary_redirects_or_present_them_as_migrations() {
+    let config: crate::config::AppConfig =
+        serde_json::from_str(include_str!("../../../../repos.example.json")).unwrap();
+    let mut repo = config.repositories[0].clone();
+    repo.track_pull_requests = true;
+    let request = format!(
+        "GET /repos/{}/{}/pulls?state=all&sort=updated&direction=desc&per_page=30&page=1",
+        repo.owner, repo.repo
+    );
+    let (api, server) = serve(
+        ["302 Found", "307 Temporary Redirect", "200 OK"]
+            .into_iter()
+            .map(|status| Reply {
+                headers: if status == "200 OK" {
+                    String::new()
+                } else {
+                    "Location: /repos/test/moved/pulls\r\n".into()
+                },
+                body: if status == "200 OK" { "[]" } else { "" },
+                ..reply(request.clone(), status)
+            })
+            .collect(),
+    );
+    let mut state = crate::sync_state::RepoState::default();
+    tauri::async_runtime::block_on(async {
+        for _ in 0..2 {
+            let error = crate::pulls::check(&api, &repo, "fixture", &mut state)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "error.api_redirect_temporary");
+            assert!(error.params.is_empty());
+            assert!(!state.pulls_baseline_done);
+        }
+        crate::pulls::check(&api, &repo, "fixture", &mut state)
+            .await
+            .unwrap();
+        assert!(state.pulls_baseline_done);
+    });
+    server.join().unwrap();
+}
+
+#[test]
+fn returned_pull_data_does_not_persist_the_token() {
+    let (api, server) = serve(vec![Reply {
+        body: r#"[{"number":1,"title":"contains fixture","state":"open","updated_at":"2026-11-24T21:55:00Z","head":{"sha":"fixture"}}]"#,
+        headers: "ETag: W/\"fixture\"\r\n".into(),
+        ..reply(
+            "GET /repos/test/repo/pulls?state=all&sort=updated&direction=desc&per_page=30&page=1",
+            "200 OK",
+        )
+    }]);
+    let config: crate::config::AppConfig =
+        serde_json::from_str(include_str!("../../../../repos.example.json")).unwrap();
+    let mut repo = config.repositories[0].clone();
+    repo.owner = "test".into();
+    repo.repo = "repo".into();
+    repo.url = "https://github.com/test/repo.git".into();
+    repo.track_pull_requests = true;
+    let mut state = crate::sync_state::RepoState::default();
+    tauri::async_runtime::block_on(crate::pulls::check(&api, &repo, "fixture", &mut state))
+        .unwrap();
+    assert!(state.pulls_baseline_done);
+    assert!(!serde_json::to_string(&state).unwrap().contains("fixture"));
+    assert!(state.etags.pulls.is_none());
+    server.join().unwrap();
 }
 
 #[test]

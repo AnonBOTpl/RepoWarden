@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { AlertTriangle, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
@@ -29,6 +29,7 @@ let detailsOpener: HTMLElement | null = null
 const modal = shallowRef<{ kind: 'editor'; repo: RepoConfig | null } | { kind: 'remove'; repo: RepoConfig } | null>(null)
 const compareName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
 let unlisten: UnlistenFn | undefined
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
 let readVersion = 0
 let disposed = false
 
@@ -83,7 +84,13 @@ async function refresh() {
 
 onMounted(async () => {
   try {
-    const stop = await listen('app://repo-state-changed', () => { void refresh() })
+    const stop = await listen('app://repo-state-changed', () => {
+      if (disposed || refreshTimer !== undefined) return
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined
+        void refresh()
+      }, 80)
+    })
     if (disposed) stop()
     else unlisten = stop
   } catch {
@@ -95,6 +102,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true
   readVersion++
+  clearTimeout(refreshTimer)
   unlisten?.()
 })
 
@@ -194,7 +202,11 @@ async function toggle(repo: RepoConfig) {
       <ul v-else class="repo-list">
         <li v-for="repo in visible" :key="repo.id" class="repo-row">
           <div class="repo-info">
-            <h2>{{ repositoryName(repo) }}</h2>
+            <h2>
+              <button type="button" class="repo-name" :aria-label="t('details.open_named', { name: repositoryName(repo) })" @click="openDetails(repo, $event)">
+                <span>{{ repositoryName(repo) }}</span><ChevronRight :size="16" aria-hidden="true" />
+              </button>
+            </h2>
             <p>{{ repo.localPath ?? t('repos.mode_watch') }}</p>
             <p>{{ t('repos.summary', { priority: t(`repos.priority_${repo.priority}`), state: t(repo.enabled ? 'repos.enabled' : 'repos.disabled') }) }}</p>
             <p v-if="repo.enabled && repo.trackPullRequests && (activity[repo.id]?.pullsWithoutToken || activity[repo.id]?.pullsPaused)" class="repo-pr-warning">
@@ -211,10 +223,9 @@ async function toggle(repo: RepoConfig) {
               :disabled="toggling || props.syncing"
               @click="emit('sync', repo)"
             >{{ t('sync.repo') }}</button>
-            <button type="button" class="repo-button" :aria-label="t('details.open_named', { name: repositoryName(repo) })" @click="openDetails(repo, $event)">{{ t('details.open') }}</button>
-            <button type="button" class="repo-button" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
-            <button type="button" class="repo-button" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
-            <button type="button" class="repo-button" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>
+            <button type="button" class="repo-button row-secondary" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
+            <button type="button" class="repo-button row-secondary" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
+            <button type="button" class="repo-button row-secondary" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>
           </div>
         </li>
       </ul>
@@ -231,20 +242,30 @@ async function toggle(repo: RepoConfig) {
 </template>
 
 <style scoped>
-.repos-view { width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
-.repos-header, .repo-row, .repo-controls, .repo-pagination { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.repos-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; }
+.repos-header, .repo-row, .repo-controls, .repo-pagination { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .repos-header, .repo-row { justify-content: space-between; }
-.repo-controls { margin-top: 20px; }
-.repo-controls label { display: grid; gap: 5px; min-width: 0; }
+.repos-header p { max-width: 54ch; margin-top: 6px; }
+.repo-controls { margin-top: 24px; }
+.repo-controls label { display: grid; gap: 6px; min-width: 0; }
 .repo-controls label:first-child { flex: 1 1 200px; }
-.repo-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-.repo-row, .repos-empty { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.repo-info { flex: 1 1 250px; min-width: 0; }
+.repo-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+.repo-row, .repos-empty { padding: 14px clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.repo-row:hover, .repo-row:focus-within { border-color: var(--line-hover); }
+.repo-info { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
 .repo-info h2 { margin: 0; font-size: 16px; }
-.repo-info p { margin: 3px 0 0; font-size: .9rem; }
-.repo-pr-warning { display: flex; align-items: center; gap: 6px; }
-.repo-info { overflow-wrap: anywhere; }
+.repo-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; padding: 0 2px; border-radius: 4px; text-align: start; background: transparent; font-weight: 600; }
+.repo-name svg { flex: none; color: var(--accent); }
+.repo-name:hover { color: var(--accent); }
+.repo-info p { margin: 4px 0 0; font-size: .9rem; }
+.repo-pr-warning { display: flex; align-items: baseline; gap: 6px; }
+.repo-pr-warning svg { flex: none; }
+.row-secondary { border-color: transparent; background: transparent; color: var(--muted); }
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
-.repo-pagination { justify-content: flex-end; margin-top: 12px; }
+.repo-pagination { justify-content: flex-end; margin-top: 14px; }
 .repo-pagination p { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .repo-row { transition: border-color 110ms ease; }
+  .repo-name { transition: color 110ms ease; }
+}
 </style>

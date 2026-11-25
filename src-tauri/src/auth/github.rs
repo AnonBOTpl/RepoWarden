@@ -1,5 +1,5 @@
 use super::valid_secret;
-use crate::i18n::Message;
+use crate::{git, i18n::Message};
 use reqwest::{header, Client, Method, Response, StatusCode, Url};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -19,7 +19,7 @@ const MAX_ERROR_BODY: usize = 16 * 1024;
 
 pub(super) const API_ERROR: &str = "error.api";
 const NETWORK_ERROR: &str = "error.network";
-const RATE_LIMIT: &str = "error.rate_limit";
+pub(super) const RATE_LIMIT: &str = "error.rate_limit";
 const INVALID_TOKEN: &str = "error.invalid_token";
 const REDIRECT: &str = "error.api_redirect";
 
@@ -133,7 +133,7 @@ impl GitHub {
         }
     }
 
-    fn reset_for(&self, authenticated: bool) -> Option<u64> {
+    pub(super) fn reset_for(&self, authenticated: bool) -> Option<u64> {
         let deadline = self
             .primary_deadline(authenticated)
             .load(Ordering::Relaxed)
@@ -147,6 +147,40 @@ impl GitHub {
 
     pub(super) async fn probe_at(&self, url: &str) -> bool {
         self.client.head(url).send().await.is_ok()
+    }
+
+    pub async fn explain_git_error(&self, remote: &git::Remote<'_>, error: Message) -> Message {
+        if error.code != git::MOVE_CANDIDATE {
+            return error;
+        }
+        let mut site = Url::parse(SITE_URL).expect("Stały adres GitHub");
+        site.set_path(&format!("/{}/{}", remote.owner, remote.repo));
+        self.repository_move_at(site, remote)
+            .await
+            .unwrap_or_else(|| git::REDIRECT.into())
+    }
+
+    async fn repository_move_at(&self, request: Url, remote: &git::Remote<'_>) -> Option<Message> {
+        // The public site can name a move even with REST disabled. Never follow it or send a token.
+        let response = self.client.head(request.clone()).send().await.ok()?;
+        if !permanent_redirect(response.status()) {
+            return None;
+        }
+        let url = redirect_url(response.headers(), &request)?;
+        let mut segments = url.path_segments()?;
+        let (owner, repo) = (segments.next()?, segments.next()?);
+        if segments.next().is_some()
+            || !git::Remote::valid_name(owner)
+            || !git::Remote::valid_name(repo)
+            || owner.eq_ignore_ascii_case(remote.owner) && repo.eq_ignore_ascii_case(remote.repo)
+        {
+            return None;
+        }
+        Some(Message::with(
+            git::REDIRECT_NAMED,
+            "name",
+            format!("{owner}/{repo}"),
+        ))
     }
 
     pub async fn get(
@@ -251,10 +285,11 @@ impl GitHub {
             StatusCode::UNAUTHORIZED => ApiError::general(INVALID_TOKEN),
             StatusCode::FORBIDDEN => ApiError::general("error.api_forbidden"),
             StatusCode::NOT_FOUND => ApiError::general("error.api_not_found"),
-            status if status.is_redirection() => ApiError {
+            status if permanent_redirect(status) => ApiError {
                 code: REDIRECT,
                 repo_name: redirect_name(response.headers(), token),
             },
+            status if status.is_redirection() => ApiError::general("error.api_redirect_temporary"),
             _ => ApiError::general(API_ERROR),
         })
     }
@@ -299,33 +334,30 @@ async fn mentions_secondary_limit(response: &mut Response) -> bool {
         .any(|phrase| body.windows(phrase.len()).any(|part| part == *phrase))
 }
 
-fn redirect_name(headers: &header::HeaderMap, token: Option<&str>) -> Option<String> {
+fn permanent_redirect(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::MOVED_PERMANENTLY | StatusCode::PERMANENT_REDIRECT
+    )
+}
+
+fn redirect_url(headers: &header::HeaderMap, base: &Url) -> Option<Url> {
     let location = headers.get(header::LOCATION)?.to_str().ok()?;
-    let url = Url::parse(API_BASE).ok()?.join(location).ok()?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-    {
-        return None;
-    }
+    let url = base.join(location).ok()?;
+    (url.origin() == base.origin() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+fn redirect_name(headers: &header::HeaderMap, token: Option<&str>) -> Option<String> {
+    let url = redirect_url(headers, &Url::parse(API_BASE).ok()?)?;
     let mut segments = url.path_segments()?;
     // GitHub może zwrócić jedynie /repositories/{id}. To nie jest nazwa repozytorium.
-    if url.host_str() != Some("api.github.com") || segments.next()? != "repos" {
+    if segments.next()? != "repos" {
         return None;
     }
     let owner = segments.next()?;
     let repo = segments.next()?;
-    let valid_part = |part: &str| {
-        !part.is_empty()
-            && part.len() <= 100
-            && part != "."
-            && part != ".."
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-    };
-    if !valid_part(owner) || !valid_part(repo) {
+    if !git::Remote::valid_name(owner) || !git::Remote::valid_name(repo) {
         return None;
     }
     let name = format!("{owner}/{repo}");

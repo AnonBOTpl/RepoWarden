@@ -1,4 +1,10 @@
-use crate::{auth::GitHub, config::RepoConfig, git::Remote, i18n::Message, sync_state::RepoState};
+use crate::{
+    auth::{self, GitHub},
+    config::RepoConfig,
+    git::Remote,
+    i18n::Message,
+    sync_state::RepoState,
+};
 use chrono::{DateTime, Utc};
 use reqwest::{header, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -146,16 +152,21 @@ pub async fn check(
                 .headers()
                 .get(header::ETAG)
                 .and_then(|value| value.to_str().ok())
+                .filter(|value| value.len() <= 1024 && !value.contains(token))
                 .map(str::to_owned);
         }
         let has_next = has_next_link(response.headers());
-        let entries = response.json::<Vec<RemotePr>>().await.map_err(|error| {
+        let mut entries = response.json::<Vec<RemotePr>>().await.map_err(|error| {
             if error.is_timeout() || error.is_body() {
                 "error.network"
             } else {
                 "error.api"
             }
         })?;
+        for pr in &mut entries {
+            auth::scrub_secret(&mut pr.title, token);
+            auth::scrub_secret(&mut pr.head.sha, token);
+        }
         let continue_paging = !baseline
             && has_next
             && entries.last().is_some_and(|pr| {

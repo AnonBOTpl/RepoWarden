@@ -121,9 +121,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.details-view { width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; overflow-wrap: anywhere; }
-.details-view header, .details-meta, .pull-filter { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
-.details-panel { margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.details-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; overflow-wrap: anywhere; }
+.details-view header, .details-meta, .pull-filter { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.details-panel { margin: 16px 0; padding: clamp(14px, 2vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .details-panel h2 { margin: 0 0 8px; font-size: 17px; }
 .details-panel ol, .details-panel ul { padding: 0; margin: 0; list-style: none; }
 .details-panel li { padding: 8px 0; }

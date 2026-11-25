@@ -1,4 +1,5 @@
 use crate::{
+    auth::GitHub,
     config::{
         AppConfig, BranchesMode, ConfigStore, Priority, RepoConfig, RepoMode, RepoNotify,
         UpdateMode,
@@ -9,7 +10,6 @@ use crate::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
@@ -130,6 +130,7 @@ fn optional_path<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<Pa
 
 impl RepoPatch {
     fn apply(self, repo: &mut RepoConfig) -> Result<(), Message> {
+        let edits_branches = self.branches_mode.is_some() || self.selected_branches.is_some();
         if let Some(url) = self.url {
             let remote = Remote::parse(&url)?;
             repo.url = remote.url();
@@ -157,19 +158,11 @@ impl RepoPatch {
             repo.managed_by_app = false;
             repo.partial_clone = false;
         }
-        if repo.branches_mode == BranchesMode::All {
-            repo.selected_branches.clear();
-        } else {
-            let selected = &repo.selected_branches;
-            let unique = selected.iter().collect::<HashSet<_>>();
-            if selected.is_empty()
-                || unique.len() != selected.len()
-                || selected
-                    .iter()
-                    .any(|branch| branch.is_empty() || branch.starts_with('-'))
-            {
-                return Err("error.repo_branches".into());
+        if edits_branches {
+            if repo.branches_mode == BranchesMode::All {
+                repo.selected_branches.clear();
             }
+            repo.validate_branches()?;
         }
         Ok(())
     }
@@ -256,8 +249,15 @@ pub fn changed(app: &AppHandle, repo_id: &str) {
 }
 
 #[tauri::command]
-pub async fn fetch_remote_branches(repo_url: String) -> Result<Vec<String>, Message> {
-    git::heads(&Remote::parse(&repo_url)?, None).await
+pub async fn fetch_remote_branches(
+    repo_url: String,
+    api: State<'_, GitHub>,
+) -> Result<Vec<String>, Message> {
+    let remote = Remote::parse(&repo_url)?;
+    match git::heads(&remote, None).await {
+        Ok(heads) => Ok(heads),
+        Err(error) => Err(api.explain_git_error(&remote, error).await),
+    }
 }
 
 #[tauri::command]
@@ -317,6 +317,7 @@ pub async fn add_repository(
         return Err("error.repo_id".into());
     }
     input.fields.apply(&mut repo)?;
+    repo.validate_branches()?;
     configure(&app, &store, &operations, &config, repo, None).await
 }
 
@@ -352,7 +353,20 @@ async fn configure(
 ) -> Result<RepoConfig, Message> {
     let id = Uuid::parse_str(&repo.id).map_err(|_| "error.repo_id")?;
     let (active, mut cancel) = operations.start(id);
-    let staged = prepare(app, config, &mut repo, old, &mut cancel).await?;
+    let staged = match prepare(app, config, &mut repo, old, &mut cancel).await {
+        Ok(staged) => staged,
+        Err(error) if error.code == git::MOVE_CANDIDATE => {
+            let remote = Remote::parse(&repo.url)?;
+            let api = app.state::<GitHub>();
+            let explain = api.explain_git_error(&remote, error);
+            return tokio::select! {
+                biased;
+                () = git::cancelled(Some(&mut cancel)) => Err(git::CANCELLED.into()),
+                error = explain => Err(error),
+            };
+        }
+        Err(error) => return Err(error),
+    };
     // Stop accepting cancel requests before publishing the worktree or writing config.
     drop(active);
     if *cancel.borrow() {
@@ -389,6 +403,7 @@ async fn prepare(
                     && old.selected_branches == repo.selected_branches
             }))
     {
+        repo.validate_branches()?;
         let heads = git::heads(&remote, Some(cancel)).await?;
         if let Some(branch) = repo
             .selected_branches
@@ -504,6 +519,7 @@ pub async fn remove_repository(
     let path = repo_paths::normalize(original)?;
     protected_path(&app, &path)?;
     validate_unique(&config, repo, &path)?;
+    repo_paths::verify_marker(&path, &path, &id)?;
     if repo_paths::inspect(&path, &Remote::parse(&repo.url)?, None).await?
         != PathCheck::MatchingRepo
     {
@@ -517,33 +533,71 @@ pub async fn remove_repository(
     let staging = repo_paths::staging_dir(&path)?;
     let detached = staging.path().join("repo");
     repo_paths::move_dir(&path, &detached).map_err(|_| "error.repo_path_access")?;
+    // With user files inside, only the checked deletion path may remove the staging tree.
+    let staging = staging.keep();
     if let Err(error) = repo_paths::verify_marker(&detached, &path, &id).and_then(|()| persist()) {
         if repo_paths::move_dir(&detached, &path).is_err() {
-            let _ = staging.keep();
             return Err(Message::with(
                 "error.repo_delete_restore",
                 "path",
                 detached.display().to_string(),
             ));
         }
+        let _ = fs::remove_dir(&staging);
         return Err(error);
     }
     changed(&app, &id);
     // Persist first, then erase the detached checkout. A failed save must not erase user data.
-    let _ = staging.keep();
-    tauri::async_runtime::spawn_blocking(move || {
-        repo_paths::erase_detached(&detached, &path, &id).map_err(|_| {
-            Message::with(
-                "error.repo_delete_incomplete",
-                "path",
-                detached.display().to_string(),
-            )
-        })?;
-        if let Some(parent) = detached.parent() {
-            let _ = fs::remove_dir(parent);
-        }
-        Ok(())
+    let remaining = detached.display().to_string();
+    let erased = tauri::async_runtime::spawn_blocking(move || {
+        repo_paths::erase_detached(&detached, &path, &id)?;
+        let _ = fs::remove_dir(staging);
+        Ok::<_, std::io::Error>(())
     })
-    .await
-    .map_err(|_| Message::from("error.repo_path_access"))?
+    .await;
+    if matches!(erased, Ok(Ok(()))) {
+        Ok(())
+    } else {
+        Err(Message::with(
+            "error.repo_delete_incomplete",
+            "path",
+            remaining,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_patches_editing_branch_selection_require_a_valid_selection() {
+        let mut repo = new_repo(Uuid::new_v4(), &AppConfig::default());
+        repo.branches_mode = BranchesMode::Selected;
+        repo.selected_branches = vec!["feature:old".into()];
+        RepoPatch {
+            muted: Some(true),
+            ..RepoPatch::default()
+        }
+        .apply(&mut repo)
+        .unwrap();
+        assert!(repo.muted);
+        assert_eq!(repo.selected_branches, ["feature:old"]);
+
+        let invalid = RepoPatch {
+            selected_branches: Some(vec!["topic.lock".into()]),
+            ..RepoPatch::default()
+        };
+        assert_eq!(
+            invalid.apply(&mut repo.clone()).unwrap_err().code,
+            "error.repo_branches"
+        );
+        RepoPatch {
+            selected_branches: Some(vec!["feature/topic".into()]),
+            ..RepoPatch::default()
+        }
+        .apply(&mut repo)
+        .unwrap();
+        assert!(repo.validate_branches().is_ok());
+    }
 }

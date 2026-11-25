@@ -32,7 +32,7 @@ defineExpose({ show })
 <template>
   <div class="toast-region" role="status" aria-atomic="true">
     <Transition name="activity-toast">
-      <div v-if="active.length" :key="active[0]!.id" class="toast">
+      <div v-if="active.length" class="toast">
         <strong>{{ title }}</strong>
         <ul>
           <li v-for="event in active.slice(0, 3)" :key="event.id">
@@ -46,12 +46,16 @@ defineExpose({ show })
 </template>
 
 <style scoped>
-.toast-region { position: fixed; inset-inline-end: 20px; bottom: 20px; z-index: 5; width: min(420px, calc(100% - 40px)); pointer-events: none; }
-.toast { padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 6px 18px #0008; overflow-wrap: anywhere; }
-.toast ul { margin: 6px 0 0; padding: 0; list-style: none; }
-.toast li, .toast p { margin: 2px 0; }
-.activity-toast-enter-active, .activity-toast-leave-active { transition: opacity .15s ease; }
-.activity-toast-leave-active { position: absolute; inset-inline: 0; bottom: 0; }
-.activity-toast-enter-from, .activity-toast-leave-to { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .activity-toast-enter-active, .activity-toast-leave-active { transition: none; } }
+.toast { margin-block-end: 8px; padding: 8px 14px; border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 9px; background: var(--surface); }
+.toast ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.toast strong, .toast li { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast li, .toast p { margin: 2px 0; font-size: .9rem; line-height: 1.35; }
+@media (max-height: 540px) {
+  .toast li:nth-child(n+2), .toast p { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-toast-enter-active { transition: opacity 160ms ease-out, transform 160ms ease-out; }
+  .activity-toast-leave-active { transition: opacity 120ms ease-in, transform 120ms ease-in; }
+  .activity-toast-enter-from, .activity-toast-leave-to { opacity: 0; transform: translateY(6px); }
+}
 </style>

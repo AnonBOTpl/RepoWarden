@@ -4,8 +4,8 @@ use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::{env, io, path::PathBuf, process::Stdio, time::Duration};
 use tauri::State;
-use tokio::{process::Command, time::timeout};
-use zeroize::Zeroizing;
+use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use zeroize::{Zeroize, Zeroizing};
 
 mod github;
 pub use github::{ApiError, GitHub};
@@ -72,6 +72,7 @@ async fn command_stdout(path: PathBuf, args: &[&str]) -> io::Result<Option<Zeroi
     command
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env_remove("GH_DEBUG")
         .env("GH_PROMPT_DISABLED", "1")
@@ -83,9 +84,21 @@ async fn command_stdout(path: PathBuf, args: &[&str]) -> io::Result<Option<Zeroi
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let output = timeout(Duration::from_secs(5), command.output()).await??;
-    let stdout = Zeroizing::new(output.stdout);
-    Ok(output.status.success().then_some(stdout))
+    const MAX_OUTPUT: u64 = 16 * 1024;
+    let mut child = command.spawn()?;
+    let mut pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Missing child stdout"))?
+        .take(MAX_OUTPUT + 1);
+    timeout(Duration::from_secs(5), async {
+        let mut output = Zeroizing::new(Vec::with_capacity((MAX_OUTPUT + 1) as usize));
+        if pipe.read_to_end(&mut output).await? as u64 > MAX_OUTPUT {
+            return Ok(None);
+        }
+        Ok(child.wait().await?.success().then_some(output))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -114,6 +127,12 @@ pub async fn check_git_available() -> GitStatus {
 
 fn valid_secret(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+pub fn scrub_secret(value: &mut String, token: &str) {
+    if !token.is_empty() && value.contains(token) {
+        value.zeroize();
+    }
 }
 
 async fn gh_token() -> Result<Secret, &'static str> {
@@ -241,7 +260,10 @@ impl GitHub {
         }
         .await;
         if let Err(error) = outcome {
-            result.rate_limit_reset = self.reset_at().or(result.rate_limit_reset);
+            if error.code == github::RATE_LIMIT {
+                result.rate_limit_reset =
+                    self.reset_for(token.is_some()).or(result.rate_limit_reset);
+            }
             result.error.push(error.into());
         }
         result

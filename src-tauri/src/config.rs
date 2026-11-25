@@ -139,6 +139,24 @@ pub struct RepoConfig {
     pub enabled: bool,
 }
 
+impl RepoConfig {
+    pub fn validate_branches(&self) -> Result<(), Message> {
+        if self.branches_mode == BranchesMode::Selected {
+            let mut unique = HashSet::new();
+            if self.selected_branches.is_empty()
+                || self.selected_branches.iter().any(|branch| {
+                    branch.starts_with('-')
+                        || !crate::git::sync::valid_ref_tail(branch)
+                        || !unique.insert(branch)
+                })
+            {
+                return Err("error.repo_branches".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppConfig {
@@ -215,17 +233,10 @@ impl AppConfig {
             if !valid_repo_id(&repo.id) || !ids.insert(&repo.id) {
                 return Err("error.repo_id".into());
             }
-            let valid_name = |name: &str| {
-                !name.is_empty()
-                    && !name.starts_with('-')
-                    && name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-            };
             let slug = format!("{}/{}", repo.owner, repo.repo);
             let https = format!("https://github.com/{slug}");
-            if !valid_name(&repo.owner)
-                || !valid_name(&repo.repo)
+            if !crate::git::Remote::valid_name(&repo.owner)
+                || !crate::git::Remote::valid_name(&repo.repo)
                 || !(repo.url.eq_ignore_ascii_case(&https)
                     || repo.url.eq_ignore_ascii_case(&format!("{https}.git"))
                     || repo
@@ -234,6 +245,7 @@ impl AppConfig {
             {
                 return Err("error.config_repo_url".into());
             }
+            // Preserve legacy branch selections so they can be repaired per repository.
             match (repo.mode, &repo.local_path) {
                 (RepoMode::Clone, Some(path)) if !path.as_os_str().is_empty() => {}
                 (RepoMode::Watch, None) if !repo.managed_by_app => {}
@@ -443,6 +455,31 @@ mod tests {
         config.repositories.pop();
         config.repositories[0].id = "DEADBEEF-1111-4111-8111-111111111111".into();
         assert_eq!(config.validate().unwrap_err().code, "error.repo_id");
+    }
+
+    #[test]
+    fn legacy_branches_do_not_prevent_opening_or_saving_the_config() {
+        let dir = sandbox();
+        let path = dir.path().join("config.json");
+        let mut config: AppConfig =
+            serde_json::from_slice(include_bytes!("../../repos.example.json")).unwrap();
+        config.repositories[0].branches_mode = BranchesMode::Selected;
+        config.repositories[0].selected_branches = vec!["feature:old".into()];
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let store = ConfigStore::open(dir.path().into());
+        assert!(store.warning().is_none());
+        store
+            .update(|config| config.close_behavior = CloseBehavior::Tray)
+            .unwrap();
+        let saved = ConfigStore::open(dir.path().into()).get();
+        assert_eq!(saved.close_behavior, CloseBehavior::Tray);
+        assert_eq!(saved.repositories.len(), config.repositories.len());
+        assert_eq!(saved.repositories[0].selected_branches, ["feature:old"]);
+        assert_eq!(
+            saved.repositories[0].validate_branches().unwrap_err().code,
+            "error.repo_branches"
+        );
+        assert!(saved.repositories[1].validate_branches().is_ok());
     }
 
     #[test]

@@ -276,17 +276,9 @@ pub fn verify_marker(directory: &Path, target: &Path, id: &str) -> Result<(), Me
 }
 
 #[cfg(windows)]
-fn clear_readonly(path: &Path) -> io::Result<()> {
-    use std::{
-        mem::size_of,
-        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    };
+fn clear_readonly(file: &fs::File) -> io::Result<()> {
+    use std::{mem::size_of, os::windows::io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::*;
-    let file = fs::OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
     let handle = file.as_raw_handle();
     // Work on the open entry; never clear read-only on a linked external file.
     unsafe {
@@ -319,59 +311,106 @@ fn clear_readonly(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn pin_directory(path: &Path) -> io::Result<fs::File> {
+fn open_pinned(path: &Path, access: u32) -> io::Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::*;
-    // Deny directory renames and reparse-point changes while using paths below it.
-    let handle = fs::OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
+    // Block renames and reparse-point changes while using paths below this handle.
+    fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | access)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let metadata = handle.metadata()?;
-    if reparse(&metadata) || !metadata.is_dir() {
-        return Err(io::Error::other("Unsafe directory"));
-    }
-    Ok(handle)
+        .open(path)
 }
 
 #[cfg(windows)]
-fn unlock_git_files(dir: &Path) -> io::Result<()> {
-    let _pin = pin_directory(dir)?;
-    for item in fs::read_dir(dir)? {
-        let item = item?;
-        let metadata = item.metadata()?;
-        if reparse(&metadata) {
-            continue;
-        }
-        if metadata.is_dir() {
-            unlock_git_files(&item.path())?;
-        } else if metadata.is_file() && metadata.permissions().readonly() {
-            clear_readonly(&item.path())?;
-        }
+fn pin_directory(path: &Path, access: u32) -> io::Result<fs::File> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
+    // Attribute-only access does not enforce Windows file sharing restrictions.
+    let file = open_pinned(path, access | FILE_LIST_DIRECTORY)?;
+    let metadata = file.metadata()?;
+    if reparse(&metadata) || !metadata.is_dir() {
+        return Err(io::Error::other("Unsafe directory"));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn delete_by_handle(file: fs::File) -> io::Result<()> {
+    use std::{mem::size_of, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let disposition = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    };
+    // There is no pathname-based fallback if this filesystem refuses handle deletion.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&disposition as *const FILE_DISPOSITION_INFO_EX).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
-pub fn erase_detached(path: &Path, target: &Path, id: &str) -> io::Result<()> {
-    #[cfg(windows)]
-    let _parents = {
-        let ancestors: Vec<_> = path.ancestors().skip(1).collect();
-        ancestors
-            .into_iter()
-            .rev()
-            .map(pin_directory)
-            .collect::<io::Result<Vec<_>>>()?
-    };
-    {
-        #[cfg(windows)]
-        let _checkout = pin_directory(path)?;
-        verify_marker(path, target, id).map_err(|_| io::Error::other("Clone identity changed"))?;
-        #[cfg(windows)]
-        unlock_git_files(&path.join(".git"))?;
+#[cfg(windows)]
+fn erase_children(dir: &Path, in_git: bool, skip: Option<&str>) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_WRITE_ATTRIBUTES};
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name();
+        if skip.is_some_and(|name_to_skip| name.eq_ignore_ascii_case(name_to_skip)) {
+            continue;
+        }
+        if !name.to_str().is_some_and(safe_component) {
+            return Err(io::Error::other("Unsafe directory entry name"));
+        }
+        let path = item.path();
+        let file = open_pinned(
+            &path,
+            DELETE | if in_git { FILE_WRITE_ATTRIBUTES } else { 0 },
+        )?;
+        let metadata = file.metadata()?;
+        if !reparse(&metadata) {
+            if metadata.is_dir() {
+                erase_children(&path, in_git, None)?;
+            } else if in_git && metadata.is_file() && metadata.permissions().readonly() {
+                clear_readonly(&file)?;
+            }
+        }
+        delete_by_handle(file)?;
     }
-    // The Windows implementation of remove_dir_all does not follow reparse points.
-    fs::remove_dir_all(path)
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn erase_detached(path: &Path, target: &Path, id: &str) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    let _parents = ancestors
+        .into_iter()
+        .rev()
+        .map(|path| pin_directory(path, 0))
+        .collect::<io::Result<Vec<_>>>()?;
+    let checkout = pin_directory(path, DELETE)?;
+    let git = path.join(".git");
+    let git_dir = pin_directory(&git, DELETE)?;
+    verify_marker(path, target, id).map_err(|_| io::Error::other("Clone identity changed"))?;
+    erase_children(path, false, Some(".git"))?;
+    erase_children(&git, true, None)?;
+    delete_by_handle(git_dir)?;
+    delete_by_handle(checkout)
+}
+
+#[cfg(not(windows))]
+pub fn erase_detached(_path: &Path, _target: &Path, _id: &str) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Handle-based deletion is unavailable",
+    ))
 }
 
 #[cfg(test)]
@@ -443,14 +482,47 @@ mod tests {
         )
         .unwrap();
         assert!(verify_marker(&path, &path, "id").is_err());
-        let file = work.join(".git").join("readonly-pack");
-        fs::write(&file, b"test file").unwrap();
-        let mut permissions = fs::metadata(&file).unwrap().permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(file, permissions).unwrap();
-        erase_detached(&work, &path, "id").unwrap();
-        assert!(!work.exists());
+        #[cfg(windows)]
+        {
+            let file = work.join(".git").join("readonly-pack");
+            fs::write(&file, b"test file").unwrap();
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(file, permissions).unwrap();
+            fs::create_dir_all(work.join("source/nested")).unwrap();
+            fs::write(work.join("source/nested/data"), b"file").unwrap();
+            erase_detached(&work, &path, "id").unwrap();
+            assert!(!work.exists());
+        }
         assert!(path.join(".git").join(OWNER_FILE).is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deletion_never_changes_readonly_attributes_of_hardlinked_files() {
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let path = normalize(&root.path().join("repo")).unwrap();
+        let stage = staging_dir(&path).unwrap();
+        let work = stage.path().join("clone");
+        fs::create_dir_all(work.join(".git")).unwrap();
+        publish(&work, &path, "id").unwrap();
+        let outside = root.path().join("keep");
+        fs::write(&outside, b"keep me").unwrap();
+        let linked = path.join(".git").join("pack");
+        fs::hard_link(&outside, &linked).unwrap();
+        let original_permissions = fs::metadata(&outside).unwrap().permissions();
+        let mut permissions = original_permissions.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&outside, permissions.clone()).unwrap();
+        fs::set_permissions(&linked, permissions).unwrap();
+        move_dir(&path, &work).unwrap();
+        let result = erase_detached(&work, &path, "id");
+        let readonly = fs::metadata(&outside).unwrap().permissions().readonly();
+        fs::set_permissions(&outside, original_permissions).unwrap();
+        assert!(result.is_err());
+        assert!(readonly);
+        assert_eq!(fs::read(&outside).unwrap(), b"keep me");
+        assert!(work.join(".git/pack").exists());
     }
 
     #[test]

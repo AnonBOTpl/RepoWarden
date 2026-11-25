@@ -143,7 +143,7 @@ fn due_order(
     if !repo.enabled
         || matches!(
             last_sync_status,
-            Some(SyncStatus::AuthRequired | SyncStatus::NotFound)
+            Some(SyncStatus::AuthRequired | SyncStatus::NotFound | SyncStatus::Paused)
         )
         || next_check_at.is_some_and(|at| at > now)
     {
@@ -406,7 +406,11 @@ mod tests {
         let older = due_order(&repo, Some(past), None, now).unwrap();
         assert!(high < older && older < newer);
 
-        for status in [SyncStatus::AuthRequired, SyncStatus::NotFound] {
+        for status in [
+            SyncStatus::AuthRequired,
+            SyncStatus::NotFound,
+            SyncStatus::Paused,
+        ] {
             assert!(due_order(&repo, None, Some(status), now).is_none());
         }
         assert!(due_order(&repo, Some(past), Some(SyncStatus::RateLimited), now).is_some());

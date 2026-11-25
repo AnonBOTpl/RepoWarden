@@ -21,7 +21,7 @@ fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn ref_tail(value: &str) -> bool {
+pub(crate) fn valid_ref_tail(value: &str) -> bool {
     !value.is_empty()
         && !value.contains("..")
         && !value.contains("@{")
@@ -39,7 +39,7 @@ pub(super) fn parse_heads(output: &str) -> Result<Heads, Message> {
     for line in output.lines() {
         let (sha, name) = line.split_once("\trefs/heads/").ok_or(FAILED)?;
         if !oid(sha)
-            || !ref_tail(name)
+            || !valid_ref_tail(name)
             || heads
                 .insert(name.into(), sha.to_ascii_lowercase())
                 .is_some()

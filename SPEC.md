@@ -111,7 +111,8 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 - `remaining` poniżej 5% limitu (lub < 50): wstrzymaj zadania wymagające API do `reset`, status `rate_limited` (zadania czysto gitowe, czyli klonowanie i aktualizacja, działają dalej).
 - Odpowiedź `403` / `429` z `retry-after` lub `remaining == 0`: wstrzymaj do wskazanego czasu. Limit wtórny (komunikat o secondary rate limit): backoff ≥ 60 s, wykładniczo.
 - Główny budżet anonimowy nie blokuje żądań z tokenem. Blokada wynikająca z limitu wtórnego jest wspólna.
-- `401`, `403` bez limitu lub `404` na `/pulls` po udanym Git: wstrzymaj odczyt PR do ręcznej synchronizacji, ale nie wstrzymuj Git. Brak dostępu do endpointu PR nie dowodzi, że repozytorium jest niedostępne.
+- `401`, `403` bez limitu, `404` lub trwałe przekierowanie ze zweryfikowaną nową nazwą na `/pulls` po udanym Git: wstrzymaj odczyt PR do ręcznej synchronizacji, ale nie wstrzymuj Git. Brak dostępu do endpointu PR nie dowodzi, że repozytorium jest niedostępne.
+- Nie podążaj za przekierowaniami REST. Po przekierowaniu tymczasowym lub bez zweryfikowanej nowej nazwy ponów próbę z backoffem. Weryfikacja połączenia pokazuje termin odnowienia budżetu użytego żądania, nie innego budżetu.
 
 ---
 
@@ -162,7 +163,7 @@ Pobieranie jawnie ogranicza zapis referencji do `refs/remotes/origin/*` i nie dz
 
 ### 5.5. Usuwanie repozytorium
 - Usunięcie z obserwowania nie dotyka dysku.
-- `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Backend dodatkowo sprawdza znacznik utworzenia klonu z identyfikatorem repozytorium, ścieżką i tożsamością katalogu oraz odrzuca dowiązania w ścieżce. Na Windows przed `remove_dir_all` zdejmij atrybut „tylko do odczytu” z plików w `.git` bez zmiany atrybutów plików mających twarde dowiązania.
+- `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Backend dodatkowo sprawdza znacznik utworzenia klonu z identyfikatorem repozytorium, ścieżką i tożsamością katalogu oraz odrzuca dowiązania w ścieżce. Na Windows po odłączeniu checkoutu i zapisie konfiguracji ponownie zweryfikuj znacznik. Trzymaj otwarte uchwyty zweryfikowanego katalogu i jego rodziców, usuwaj wpisy przez uchwyty i nie podążaj za dowiązaniami. Atrybut „tylko do odczytu” zdejmuj tylko w `.git` i tylko z plików bez dodatkowych twardych dowiązań. Jeśli system plików odmówi, nie ponawiaj przez ścieżkę: zwróć `error.repo_delete_incomplete` z miejscem pozostałych plików.
 
 ### 5.6. Tryb opcjonalny `watch` (bez kopii na dysku)
 Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekcji „Zaawansowane” formularza repozytorium (formularz zawsze startuje z `clone`).
@@ -187,14 +188,15 @@ Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekc
 
 ### 6.2. Błędy
 - Backoff per repozytorium: po kolejnych błędach 1, 2, 4, … do 60 min (`consecutiveErrors`). Po 3 błędach status repozytorium `error`.
-- `auth_required` oraz `not_found`: wstrzymaj repozytorium do ręcznej interwencji (`lastSyncStatus` = odpowiedni kod, bez ponawiania w pętli), `not_found` zgłoś raz jako zdarzenie `repo_unavailable`.
+- `auth_required` oraz `not_found`: wstrzymaj repozytorium do ręcznej interwencji (`lastSyncStatus` = odpowiedni kod, bez ponawiania w pętli), `not_found` zgłoś raz jako zdarzenie `repo_unavailable`. Brak dostępu może oznaczać usunięcie repozytorium lub brak uprawnień.
+- Nieprawidłowy wybór gałęzi w starszej konfiguracji wstrzymuje wyłącznie dane repozytorium, bez usuwania konfiguracji.
 - Brak sieci: po 3 następujących po sobie wynikach `network` ustaw globalny status `offline` i wstrzymaj uruchamianie cykli. Co 30 s wykonaj HEAD do GitHuba bez tokena i bez zmiany budżetu REST. Po odpowiedzi wznów harmonogram; zachowaj wyznaczone terminy i backoff repozytoriów.
 
 ### 6.3. Status globalny
 `app://sync-status` oraz `get_sync_status()` zwracają obiekt `{ status, resetAt? }`. `status`: `idle` | `syncing` | `error` | `offline` | `rate_limited`. `resetAt` to znacznik Unix w sekundach, tylko dla `rate_limited`. `offline` ma pierwszeństwo przed `rate_limited`; blokada API nie wstrzymuje Git.
 
 ### 6.4. Przeniesione/usunięte repozytorium
-Przy przekierowaniu (zmiana nazwy) dopisz ostrzeżenie do logu z nową nazwą. Nie zmieniaj konfiguracji samodzielnie.
+Nie podążaj za przekierowaniem Git ani nie zmieniaj konfiguracji. Dla `301` lub `308` spróbuj potwierdzić nową nazwę przez `HEAD` do publicznej strony GitHuba, bez tokena. Trwałe przekierowanie do potwierdzonej nazwy dopisz do dziennika i wstrzymaj automatyczną synchronizację tego repozytorium. Przekierowania tymczasowe i niepotwierdzone zgłoś w dzienniku i ponów próbę z backoffem.
 
 ---
 

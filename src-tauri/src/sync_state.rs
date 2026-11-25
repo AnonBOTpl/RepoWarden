@@ -35,9 +35,15 @@ pub struct RepoState {
     pub pulls_without_token: bool,
     pub pulls_paused: bool,
     unavailable_reported: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    git_move_confirmed: bool,
     last_activity_at: Option<DateTime<Utc>>,
     // A changed URL, checkout, or branch selection starts a fresh baseline.
     source: Option<Source>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -102,6 +108,7 @@ impl RepoState {
             0
         };
         self.baseline_done = true;
+        self.unavailable_reported = false;
         self.last_checked_at = Some(at);
         self.remote_heads = heads;
         if activity {
@@ -118,6 +125,7 @@ impl RepoState {
         self.last_error = None;
         self.consecutive_errors = 0;
         self.unavailable_reported = false;
+        self.git_move_confirmed = false;
     }
 
     pub fn report_unavailable(&mut self, at: DateTime<Utc>) -> bool {
@@ -132,7 +140,7 @@ impl RepoState {
     pub fn schedule(&mut self, at: DateTime<Utc>, interval_seconds: u32, reset_at: Option<u64>) {
         self.scheduled_interval = Some(interval_seconds);
         self.next_check_at = match self.last_sync_status {
-            Some(SyncStatus::AuthRequired | SyncStatus::NotFound) => None,
+            Some(SyncStatus::AuthRequired | SyncStatus::NotFound | SyncStatus::Paused) => None,
             _ if self.consecutive_errors > 0 => {
                 let minutes = (1_i64 << self.consecutive_errors.saturating_sub(1).min(6)).min(60);
                 Some(at + TimeDelta::minutes(minutes))
@@ -156,9 +164,11 @@ impl RepoState {
     pub fn failure(&mut self, at: DateTime<Utc>, error: &Message) {
         self.last_checked_at = Some(at);
         self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+        self.git_move_confirmed = error.code == crate::git::REDIRECT_NAMED;
         self.last_sync_status = match error.code {
             "error.git_auth" => Some(SyncStatus::AuthRequired),
             "error.git_not_found" => Some(SyncStatus::NotFound),
+            crate::git::REDIRECT_NAMED | "error.repo_branches" => Some(SyncStatus::Paused),
             _ if self.consecutive_errors >= 3 => Some(SyncStatus::Error),
             _ => self.baseline_done.then_some(SyncStatus::Ok),
         };
@@ -273,6 +283,19 @@ impl SyncState {
             .get(&repo.id)
             .filter(|state| state.source.as_ref() == Some(&repo.into()))
             .map(|state| {
+                if state.last_sync_status == Some(SyncStatus::Paused)
+                    && state.last_error.as_ref().is_some_and(|error| {
+                        (matches!(
+                            error.code.as_str(),
+                            crate::git::REDIRECT | crate::git::REDIRECT_NAMED
+                        ) && !state.git_move_confirmed)
+                            || (error.code == "error.repo_branches"
+                                && repo.validate_branches().is_ok())
+                    })
+                {
+                    // Removing duplicate selections can repair a repo without changing its source set.
+                    return (None, None, 0);
+                }
                 let due = if state.consecutive_errors == 0
                     && state.scheduled_interval != Some(interval_seconds)
                 {
@@ -422,6 +445,67 @@ mod tests {
         state.mark_ok();
         assert_eq!(state.consecutive_errors, 0);
         assert!(state.report_unavailable(now));
+        state.failure(now, &missing);
+        state.update_heads(now, Heads::new(), false);
+        state.failure(now, &"error.api".into());
+        assert!(state.report_unavailable(now));
+    }
+
+    #[test]
+    fn only_confirmed_git_moves_pause_and_transient_redirects_back_off() {
+        let now = Utc::now();
+        for code in [
+            crate::git::REDIRECT,
+            "error.api_redirect_temporary",
+            "error.api_redirect",
+        ] {
+            let mut state = RepoState::default();
+            for minutes in [1, 2, 4] {
+                state.failure(now, &code.into());
+                state.schedule(now, 60, None);
+                assert_eq!(state.next_check_at, Some(now + TimeDelta::minutes(minutes)));
+                assert_ne!(state.last_sync_status, Some(SyncStatus::Paused));
+            }
+        }
+        for code in [crate::git::REDIRECT_NAMED, "error.repo_branches"] {
+            let mut state = RepoState::default();
+            state.failure(now, &code.into());
+            state.schedule(now, 60, None);
+            assert_eq!(state.last_sync_status, Some(SyncStatus::Paused));
+            assert_eq!(state.next_check_at, None);
+        }
+    }
+
+    #[test]
+    fn scheduler_retries_an_old_unconfirmed_move_and_a_repaired_legacy_selection() {
+        let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let mut config: config::AppConfig =
+            serde_json::from_str(include_str!("../../repos.example.json")).unwrap();
+        let repo = &mut config.repositories[0];
+        repo.branches_mode = BranchesMode::Selected;
+        repo.selected_branches = vec!["main".into(), "main".into()];
+        let store = SyncState::open(directory.path());
+        let at = Utc::now();
+        let mut state = store.get(repo);
+        state.failure(at, &"error.repo_branches".into());
+        store
+            .save(&repo.id, state, std::slice::from_ref(repo))
+            .unwrap();
+        assert_eq!(store.scheduling(repo, 60).1, Some(SyncStatus::Paused));
+        repo.selected_branches.pop();
+        assert_eq!(store.scheduling(repo, 60), (None, None, 0));
+
+        let mut state = store.get(repo);
+        state.failure(at, &crate::git::REDIRECT_NAMED.into());
+        store
+            .save(&repo.id, state.clone(), std::slice::from_ref(repo))
+            .unwrap();
+        assert_eq!(store.scheduling(repo, 60).1, Some(SyncStatus::Paused));
+        state.git_move_confirmed = false;
+        store
+            .save(&repo.id, state, std::slice::from_ref(repo))
+            .unwrap();
+        assert_eq!(store.scheduling(repo, 60), (None, None, 0));
     }
 
     #[test]
