@@ -6,6 +6,11 @@ mod git;
 mod i18n;
 mod repo_paths;
 mod repositories;
+mod sync;
+mod sync_state;
+
+use sync::{get_sync_activity, sync_now};
+use sync_state::SyncState;
 
 use repositories::{
     add_repository, cancel_clone, fetch_remote_branches, pick_repository_folder, remove_repository,
@@ -51,6 +56,11 @@ fn get_config(app: AppHandle, store: State<'_, ConfigStore>) -> AppConfig {
         warn(&app, message);
     }
     store.get()
+}
+
+#[tauri::command]
+fn get_sync_state_warning(state: State<'_, SyncState>) -> Option<Message> {
+    state.warning().cloned()
 }
 
 fn autostart_writer(app: &AppHandle) -> Result<AutoLaunch, Message> {
@@ -215,7 +225,7 @@ fn create_tray(app: &AppHandle, locale: &str) -> tauri::Result<()> {
         app,
         "sync",
         render(locale, &"tray.sync".into()),
-        false,
+        true,
         None::<&str>,
     )?;
     let exit = MenuItem::with_id(
@@ -237,6 +247,14 @@ fn create_tray(app: &AppHandle, locale: &str) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
+            "sync" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(message) = sync::run_now(&app, None).await {
+                        warn(&app, &message);
+                    }
+                });
+            }
             "exit" => exit_when_idle(app),
             _ => {}
         })
@@ -264,7 +282,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .setup(|app| {
-            let config = ConfigStore::open(app.path().app_config_dir()?);
+            let directory = app.path().app_config_dir()?;
+            let sync = SyncState::open(&directory);
+            let config = ConfigStore::open(directory);
             let locale = effective(&config.language());
             create_tray(app.handle(), locale)?;
             if let Some(warning) = config.warning() {
@@ -276,6 +296,7 @@ fn main() {
                     .show();
             }
             app.manage(config);
+            app.manage(sync);
             app.manage(RepoOperations::default());
             Ok(())
         })
@@ -315,7 +336,10 @@ fn main() {
             add_repository,
             update_repository,
             remove_repository,
-            cancel_clone
+            cancel_clone,
+            sync_now,
+            get_sync_activity,
+            get_sync_state_warning
         ])
         .run(tauri::generate_context!())
         .expect("Could not start the Tauri runtime");

@@ -144,17 +144,20 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
    - nowa gałąź → `branch_created`; zniknęła → `branch_deleted`,
    - `old` jest przodkiem `new` (`git merge-base --is-ancestor old new`, kod 0) → `commits_pushed`: `count` z `git rev-list --count old..new`, podgląd z `git log --format=%h%x1f%an%x1f%s -n 5 old..new`,
    - `old` nie jest przodkiem `new` (kod 1) → `force_pushed`,
-   - brak obiektu `old` lokalnie (np. partial clone) → traktuj jak `commits_pushed` bez podglądu.
+   - brak obiektu `old` lokalnie lub zbyt krótka historia płytkiego klonu → traktuj jak `commits_pushed` bez liczby i podglądu. Nie aktualizuj lokalnej gałęzi bez potwierdzenia jej własnego fast-forwardu.
 5. Zastosuj `updateMode` (5.4).
-6. Zapisz `state.json`, zbuforuj zdarzenia w `EventBatcher` (jeśli `baselineDone`), wykonaj śledzenie PR (4.4), jeśli włączone.
+6. Zapisz `state.json`. W Etapie 4a wyniki i zdarzenia trafiają tylko do dziennika sesji (`app://log-entry`), po udanym zapisie stanu. Buforowanie powiadomień, trwały dziennik i PR dochodzą w późniejszych etapach.
+
+Pobieranie jawnie ogranicza zapis referencji do `refs/remotes/origin/*` i nie dziedziczy mapowania docelowych referencji z konfiguracji `origin`. Jeśli referencje po fetchu różnią się od ogłoszonych przez `ls-remote`, nie zmieniaj lokalnych gałęzi ani baseline i zgłoś konieczność ponowienia cyklu. `all` usuwa nieaktualne referencje śledzące. W `selected` brak wybranej gałęzi jest widoczny w stanie i dzienniku, lecz jej stara referencja śledząca nie jest usuwana. Jeśli referencja śledząca wymaga naprawy lub lokalna gałąź nadal pozostaje w tyle po pominiętej aktualizacji, cykl może odpowiednio pobrać dane lub ponowić fast-forward także bez nowej aktywności zdalnej.
 
 ### 5.4. Aktualizacja lokalnych gałęzi (`updateMode`)
 - `ff-safe` (**domyślnie**): dla lokalnych gałęzi, których upstream to `origin/<b>` i które się przesunęły:
   - gałąź **nie** jest bieżąca (`HEAD`): jeśli lokalny SHA jest przodkiem zdalnego (`merge-base --is-ancestor`), wykonaj `git update-ref refs/heads/<b> <new> <old>` (zapis warunkowy: tylko gdy gałąź nadal wskazuje `<old>`),
   - gałąź jest bieżąca: tylko gdy `git status --porcelain` jest pusty **i** nie trwa merge/rebase/cherry-pick (brak `MERGE_HEAD`, `rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD` w katalogu `.git`), wykonaj `git merge --ff-only origin/<b>`,
-  - w pozostałych przypadkach (lokalne zmiany, rozbieżna historia, trwająca operacja) pomiń i dopisz do logu powód. Nie jest to błąd synchronizacji.
+  - w pozostałych przypadkach (lokalne zmiany, rozbieżna historia, trwająca operacja) pomiń i dopisz do logu powód. Nie jest to błąd synchronizacji. Nie przesuwaj gałęzi używanej przez inny worktree. Fast-forward nie może nadpisać ignorowanych plików ani uruchamiać hooków, filtrów procesowych lub podmodułów.
 - `fetch-only`: tylko pobieranie (krok 5.3.3), lokalne gałęzie pozostają bez zmian.
 - Zabronione w każdym trybie: `checkout`/`switch`, tworzenie lokalnych gałęzi, `reset`, `clean`, `stash`, `pull`, `rebase`, `push`.
+- RepoWarden blokuje własne równoległe operacje i ponownie sprawdza gałąź tuż przed aktualizacją. Nie przełączaj gałęzi w innym kliencie Git podczas synchronizacji tego samego katalogu: kontrola i `git merge` nie tworzą jednej transakcji obejmującej oba procesy.
 
 ### 5.5. Usuwanie repozytorium
 - Usunięcie z obserwowania nie dotyka dysku.
@@ -256,7 +259,7 @@ Token **nie** występuje w tym pliku. Pole `authMode`: `"auto"` (gh → ręczny)
   }
 }
 ```
-`lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused`.
+`lastSyncStatus`: `ok` | `error` | `auth_required` | `not_found` | `rate_limited` | `paused`. `lastActivityAt` (data lub `null`) służy do sortowania listy według ostatniej wykrytej aktywności. `source` wiąże baseline z URL-em, ścieżką i zakresem gałęzi. Zmiana któregokolwiek z tych elementów rozpoczyna nowy baseline. Etap 4a nie wyznacza `nextCheckAt` ani nie aktualizuje pól PR.
 
 ### 7.3. `events.json`
 Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj przy zapisie).
@@ -280,7 +283,9 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - `add_repository(input: NewRepoInput) -> Result<RepoConfig, Message>` — `input.id` to UUID v4 generowany przed wysłaniem przez formularz, aby można było wywołać `cancel_clone(repoId)` przed otrzymaniem wyniku. Domyślnie klonuje lub podpina (`mode: "clone"`) w tle. Postęp: `app://log-entry` z `repoId`, `level: "info"` i kodem `git.clone_started` lub `git.clone_finished`.
 - `update_repository(repoId, patch) -> Result<RepoConfig, Message>` — `patch` zawiera tylko edytowalne pola wejścia; nie przyjmuje `id`, `owner`, `repo` ani `managedByApp`. Zmiana ścieżki lub trybu nie usuwa poprzednich plików. `cancel_clone(repoId)` anuluje aktywne dodanie lub edycję do momentu publikacji klonu i zapisu konfiguracji.
 - `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.
-- `sync_now(repoId: Option<String>) -> Result<(), Message>`.
+- `sync_now(repoId: Option<String>) -> Result<(), Message>`. W Etapie 4a obsługuje tylko włączone klony. Bez ID wykonuje cykle kolejno według priorytetu. Dostępna z listy i zasobnika; nie uruchamia harmonogramu.
+- `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt }>` — daty z bieżącego zakresu śledzenia lub `null`.
+- `get_sync_state_warning() -> Option<Message>` — ostrzeżenie o odczycie `state.json`.
 - `get_repo_details(repoId) -> Result<RepoDetails, Message>` — ostatnie commity, lista PR (ze stanu), zdarzenia repozytorium.
 - `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>`.
 - `handle_close_action(action: "tray" | "exit", remember: bool) -> Result<(), Message>`.
@@ -291,7 +296,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów (starsze usuwaj
 - `app://sync-status` — `idle` | `syncing` | `error` | `offline` | `rate_limited`.
 - `app://repo-activity` — tablica `RepoEvent` z jednego flush `EventBatcher`.
 - `app://repo-state-changed` — `{ repoId }`, odświeżenie listy/szczegółów.
-- `app://log-entry` — pojedynczy wpis logu (zdarzenia, ostrzeżenia, postęp klonowania).
+- `app://log-entry` — pojedynczy wpis logu (zdarzenia, ostrzeżenia, postęp klonowania). Wpis synchronizacji zawiera `{repoId, repoName, at, level, code, params?}` oraz opcjonalne `event: RepoEvent`. Nie zawiera surowego stderr.
 
 ---
 

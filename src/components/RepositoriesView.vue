@@ -1,24 +1,27 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { GitBranch, Plus } from 'lucide-vue-next'
+import { GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
+import { canSync, type SyncActivity } from '../sync'
 import RepositoryEditor from './RepositoryEditor.vue'
 import RepositoryRemoval from './RepositoryRemoval.vue'
 
-const emit = defineEmits<{ busyChange: [busy: boolean] }>()
+const props = defineProps<{ syncing: boolean }>()
+const emit = defineEmits<{ busyChange: [busy: boolean]; sync: [repo: RepoConfig | null] }>()
 const pageSize = 20
 const title = ref<HTMLElement | null>(null)
 const repositories = shallowRef<RepoConfig[] | null>(null)
+const activity = shallowRef<SyncActivity>({})
 const defaultUpdateMode = ref<UpdateMode>('ff-safe')
 const loading = ref(true)
 const loadError = ref<Message | null>(null)
 const actionError = ref<Message | null>(null)
 const toggling = ref(false)
 const query = ref('')
-const order = ref<'name' | 'priority'>('name')
+const order = ref<'name' | 'priority' | 'activity'>('name')
 const page = ref(1)
 const modal = shallowRef<{ kind: 'editor'; repo: RepoConfig | null } | { kind: 'remove'; repo: RepoConfig } | null>(null)
 const compareName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
@@ -26,12 +29,24 @@ let unlisten: UnlistenFn | undefined
 let readVersion = 0
 let disposed = false
 
+const hasSyncTargets = computed(() => repositories.value?.some(canSync) ?? false)
+const activityTimes = computed(() => new Map(Object.entries(activity.value).map(([id, state]) => [
+  id, Date.parse(state.lastActivityAt ?? ''),
+] as const).filter(([, time]) => Number.isFinite(time))))
+
+function compareActivity(a: RepoConfig, b: RepoConfig) {
+  const first = activityTimes.value.get(a.id) ?? -Infinity
+  const second = activityTimes.value.get(b.id) ?? -Infinity
+  return first === second ? 0 : first > second ? -1 : 1
+}
+
 const matching = computed(() => {
   const filter = query.value.trim().toLowerCase()
   return (repositories.value ?? [])
     .filter((repo) => repositoryName(repo).toLowerCase().includes(filter))
     .sort((a, b) => {
-      const rank = order.value === 'priority' ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority) : 0
+      const rank = order.value === 'priority' ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
+        : order.value === 'activity' ? compareActivity(a, b) : 0
       return rank || compareName(a.repo, b.repo) || compareName(a.owner, b.owner)
     })
 })
@@ -46,6 +61,11 @@ async function refresh() {
   const request = ++readVersion
   loading.value = true
   loadError.value = null
+  void invoke<SyncActivity>('get_sync_activity').then((state) => {
+    if (request === readVersion) activity.value = state
+  }).catch(() => {
+    // Keep the last known activity; repository management does not depend on it.
+  })
   try {
     const config = await invoke<{ repositories: RepoConfig[]; defaultUpdateMode: UpdateMode }>('get_config')
     if (request !== readVersion) return
@@ -117,9 +137,14 @@ async function toggle(repo: RepoConfig) {
         <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
         <p>{{ t('welcome.description') }}</p>
       </div>
-      <button type="button" class="repo-button repo-primary" :disabled="!repositories || toggling" @click="modal = { kind: 'editor', repo: null }">
-        <Plus :size="18" aria-hidden="true" />{{ t('repos.add') }}
-      </button>
+      <div class="repo-inline-actions">
+        <button type="button" class="repo-button" :disabled="!hasSyncTargets || toggling || props.syncing" @click="emit('sync', null)">
+          <RefreshCw :size="16" aria-hidden="true" />{{ t('sync.all') }}
+        </button>
+        <button type="button" class="repo-button repo-primary" :disabled="!repositories || toggling" @click="modal = { kind: 'editor', repo: null }">
+          <Plus :size="18" aria-hidden="true" />{{ t('repos.add') }}
+        </button>
+      </div>
     </header>
 
     <div v-if="loadError" class="repo-inline-actions">
@@ -140,6 +165,7 @@ async function toggle(repo: RepoConfig) {
           <select v-model="order" class="repo-input">
             <option value="name">{{ t('repos.sort_name') }}</option>
             <option value="priority">{{ t('repos.priority') }}</option>
+            <option value="activity">{{ t('repos.sort_activity') }}</option>
           </select>
         </label>
       </div>
@@ -156,6 +182,14 @@ async function toggle(repo: RepoConfig) {
             <p>{{ t('repos.summary', { priority: t(`repos.priority_${repo.priority}`), state: t(repo.enabled ? 'repos.enabled' : 'repos.disabled') }) }}</p>
           </div>
           <div class="repo-inline-actions">
+            <button
+              v-if="canSync(repo)"
+              type="button"
+              class="repo-button"
+              :aria-label="t('sync.repo_named', { name: repositoryName(repo) })"
+              :disabled="toggling || props.syncing"
+              @click="emit('sync', repo)"
+            >{{ t('sync.repo') }}</button>
             <button type="button" class="repo-button" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
             <button type="button" class="repo-button" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
             <button type="button" class="repo-button" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>
@@ -175,7 +209,7 @@ async function toggle(repo: RepoConfig) {
 </template>
 
 <style scoped>
-.repos-view { grid-row: 2; width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
+.repos-view { width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
 .repos-header, .repo-row, .repo-controls, .repo-pagination { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .repos-header, .repo-row { justify-content: space-between; }
 .repo-controls { margin-top: 20px; }

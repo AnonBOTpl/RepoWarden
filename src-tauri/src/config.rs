@@ -325,13 +325,8 @@ fn load(path: &Path) -> (AppConfig, Option<Message>, bool) {
         Err(_) => {}
     }
 
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let backup = format!("config.json.corrupt-{timestamp}");
-    match fs::rename(path, path.with_file_name(&backup)) {
-        Ok(()) => (
+    match backup_corrupt(path, "config.json") {
+        Ok(backup) => (
             AppConfig::default(),
             Some(Message::with("error.config_recovered", "backup", backup)),
             true,
@@ -340,13 +335,23 @@ fn load(path: &Path) -> (AppConfig, Option<Message>, bool) {
     }
 }
 
-fn persist(path: &Path, config: &AppConfig) -> io::Result<()> {
-    let directory = path.parent().expect("config.json has a parent directory");
+pub fn backup_corrupt(path: &Path, name: &str) -> io::Result<String> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let backup = format!("{name}.corrupt-{timestamp}");
+    fs::rename(path, path.with_file_name(&backup))?;
+    Ok(backup)
+}
+
+pub fn persist(path: &Path, data: &impl Serialize) -> io::Result<()> {
+    let directory = path.parent().expect("JSON file has a parent directory");
     fs::create_dir_all(directory)?;
     let mut temp = tempfile::Builder::new()
-        .prefix("config.json.tmp-")
+        .prefix(".repowarden-json-")
         .tempfile_in(directory)?;
-    serde_json::to_writer_pretty(temp.as_file_mut(), config)?;
+    serde_json::to_writer_pretty(temp.as_file_mut(), data)?;
     temp.write_all(b"\n")?;
     temp.as_file().sync_all()?;
     temp.persist(path)?;

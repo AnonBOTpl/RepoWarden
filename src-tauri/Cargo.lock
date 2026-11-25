@@ -3247,6 +3247,7 @@ name = "repowarden"
 version = "0.1.0"
 dependencies = [
  "auto-launch",
+ "chrono",
  "dunce",
  "icu_decimal",
  "icu_locale_core",

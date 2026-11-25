@@ -63,7 +63,8 @@ button:not(:disabled) { cursor: pointer; }
 .status[data-status='error'] .status-dot { background: #ffb6b9; }
 .status[data-status='offline'] .status-dot, .status[data-status='rate_limited'] .status-dot { background: #f2d6a0; }
 
-main { display: grid; height: calc(100vh - 44px); grid-template-rows: auto 1fr; overflow: auto; padding: 24px; }
+main { display: grid; height: calc(100vh - 44px); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; padding: 12px 24px; }
+.app-content { display: grid; grid-row: 2; align-items: start; overflow: auto; }
 .warning {
   display: flex;
   grid-row: 1;
@@ -134,7 +135,7 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .repo-primary { background: var(--accent); color: #14241d; font-weight: 600; }
 .repo-primary:focus-visible { outline-color: #14241d; }
 
-.settings-view { grid-row: 2; width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
+.settings-view { width: min(100%, 900px); justify-self: center; margin: 16px 0 24px; }
 .settings-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; margin-top: 16px; }
 .settings-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .settings-card h2 { margin: 0 0 14px; font-size: 17px; }

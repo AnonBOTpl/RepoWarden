@@ -1,7 +1,10 @@
 use crate::{auth::executable, i18n::Message};
+
+#[path = "git_sync.rs"]
+pub mod sync;
 use std::{env, ffi::OsStr, future::pending, io, path::Path, process::Stdio, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
     sync::watch,
     time::timeout,
@@ -109,6 +112,23 @@ where
     I: IntoIterator<Item = A>,
     A: AsRef<OsStr>,
 {
+    match run_process(args, wait, cancel, None, true).await? {
+        (0, stdout) => Ok(stdout),
+        _ => Err(FAILED.into()),
+    }
+}
+
+async fn run_process<I, A>(
+    args: I,
+    wait: Duration,
+    cancel: Option<&mut watch::Receiver<bool>>,
+    input: Option<&str>,
+    allow_lazy: bool,
+) -> Result<(i32, String), Message>
+where
+    I: IntoIterator<Item = A>,
+    A: AsRef<OsStr>,
+{
     let exe = executable("git").ok_or("error.git_missing")?;
     let mut command = Command::new(&exe);
     command
@@ -128,7 +148,11 @@ where
             "core.fsmonitor=false",
         ])
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -150,6 +174,8 @@ where
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_NO_LAZY_FETCH", if allow_lazy { "0" } else { "1" })
         .env("LC_ALL", "C");
     #[cfg(windows)]
     {
@@ -167,11 +193,22 @@ where
     let job = child_job(&child).map_err(|_| FAILED)?;
     let stdout = child.stdout.take().ok_or(FAILED)?;
     let stderr = child.stderr.take().ok_or(FAILED)?;
+    let stdin = child.stdin.take();
+    let write_input = async {
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            if let Err(error) = stdin.write_all(input.as_bytes()).await {
+                if error.kind() != io::ErrorKind::BrokenPipe {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    };
     let output = tokio::select! {
         biased;
         () = cancelled(cancel) => Err(CANCELLED),
         completed = timeout(wait, async {
-            tokio::try_join!(child.wait(), bounded(stdout, 8 * 1024 * 1024), bounded(stderr, 64 * 1024))
+            tokio::try_join!(child.wait(), bounded(stdout, 8 * 1024 * 1024), bounded(stderr, 64 * 1024), write_input)
         }) => match completed { Ok(result) => result.map_err(|_| FAILED), Err(_) => Err("error.git_timeout") },
     };
     #[cfg(windows)]
@@ -179,14 +216,18 @@ where
     if output.is_err() {
         let _ = child.kill().await;
     }
-    let (status, (stdout, truncated), (stderr, _)) = output?;
-    if !status.success() {
-        return Err(error_code(&String::from_utf8_lossy(&stderr)).into());
-    }
+    let (status, (stdout, truncated), (stderr, _), ()) = output?;
+    // Only callers of documented Git predicates may interpret a quiet exit 1
+    // as false. All other commands must still check for exit 0.
+    let code = match status.code() {
+        Some(0) => 0,
+        Some(1) if stderr.is_empty() => 1,
+        _ => return Err(error_code(&String::from_utf8_lossy(&stderr)).into()),
+    };
     if truncated {
         return Err(FAILED.into());
     }
-    String::from_utf8(stdout).map_err(|_| FAILED.into())
+    Ok((code, String::from_utf8(stdout).map_err(|_| FAILED)?))
 }
 
 #[cfg(windows)]
@@ -408,32 +449,14 @@ async fn materialize(
     if branches.is_empty() {
         return Ok(());
     }
-    // A downloaded .gitattributes file must not activate a local process filter.
-    // Read names in the new repository so conditional Git includes are accounted for.
     let keys = run(
         local(&["config", "--null", "--name-only", "--list"]),
         HEADS_TIMEOUT,
         Some(cancel),
     )
     .await?;
-    let drivers: std::collections::BTreeSet<_> = keys
-        .split('\0')
-        .filter_map(|key| {
-            let (driver, field) = key.rsplit_once('.')?;
-            (driver.starts_with("filter.")
-                && matches!(field, "smudge" | "process" | "clean" | "required"))
-            .then_some(driver)
-        })
-        .collect();
-    let mut overrides: Vec<String> = redirect.into_iter().map(str::to_owned).collect();
-    for driver in drivers {
-        overrides.extend([
-            format!("{driver}.smudge="),
-            format!("{driver}.process="),
-            format!("{driver}.clean="),
-            format!("{driver}.required=false"),
-        ]);
-    }
+    let mut overrides = filter_overrides(&keys)?;
+    overrides.extend(redirect.map(str::to_owned));
     let mut args = base.to_vec();
     args.extend(
         overrides
@@ -443,6 +466,34 @@ async fn materialize(
     args.extend(["read-tree", "--no-recurse-submodules", "-m", "-u", "HEAD"].map(OsStr::new));
     run(args, CLONE_TIMEOUT, Some(cancel)).await?;
     Ok(())
+}
+
+// A downloaded .gitattributes file must not activate a configured process filter.
+fn filter_overrides(keys: &str) -> Result<Vec<String>, Message> {
+    let drivers: std::collections::BTreeSet<_> = keys
+        .split('\0')
+        .filter_map(|key| {
+            let (driver, field) = key.rsplit_once('.')?;
+            (driver.starts_with("filter.")
+                && matches!(field, "smudge" | "process" | "clean" | "required"))
+            .then_some(driver)
+        })
+        .collect();
+    // `-c` splits at the first equals sign, so these keys cannot be overridden.
+    if drivers.iter().any(|driver| driver.contains('=')) {
+        return Err("error.git_filter_config".into());
+    }
+    Ok(drivers
+        .into_iter()
+        .flat_map(|driver| {
+            [
+                format!("{driver}.smudge="),
+                format!("{driver}.process="),
+                format!("{driver}.clean="),
+                format!("{driver}.required=false"),
+            ]
+        })
+        .collect())
 }
 
 pub async fn matches_origin(

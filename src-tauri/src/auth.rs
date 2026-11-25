@@ -4,7 +4,7 @@ use keyring::Entry;
 use reqwest::{header, Client, Method, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{env, io, path::PathBuf, process::Stdio, time::Duration};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{process::Command, time::timeout};
 use zeroize::Zeroizing;
 
@@ -394,7 +394,10 @@ pub async fn verify_github_connection(
             GlobalStatus::Error,
         ),
     };
-    let _ = app.emit("app://sync-status", status);
+    let operations = app.state::<crate::repositories::RepoOperations>();
+    if let Ok(_idle) = operations.begin_change() {
+        let _ = app.emit("app://sync-status", status);
+    }
     Ok(result)
 }
 

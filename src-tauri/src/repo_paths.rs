@@ -125,6 +125,16 @@ pub fn overlaps(a: &Path, b: &Path) -> bool {
     within(a, b) || within(b, a)
 }
 
+pub fn check_git_entry(path: &Path) -> Result<(), Message> {
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(metadata) if reparse(&metadata) => Err(UNSAFE.into()),
+        Ok(metadata) if metadata.is_dir() || metadata.is_file() => Ok(()),
+        Ok(_) => Err("error.sync_checkout".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err("error.sync_checkout".into()),
+        Err(_) => Err(ACCESS.into()),
+    }
+}
+
 pub async fn inspect(
     path: &Path,
     remote: &Remote<'_>,

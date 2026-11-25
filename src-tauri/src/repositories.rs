@@ -50,7 +50,7 @@ impl RepoOperations {
         Ok(())
     }
 
-    fn begin_change(&self) -> Result<tokio::sync::MutexGuard<'_, bool>, Message> {
+    pub fn begin_change(&self) -> Result<tokio::sync::MutexGuard<'_, bool>, Message> {
         let guard = self.gate.try_lock().map_err(|_| BUSY)?;
         if *guard {
             return Err(BUSY.into());
@@ -163,7 +163,7 @@ fn new_repo(id: Uuid, config: &AppConfig) -> RepoConfig {
     }
 }
 
-fn protected_path(app: &AppHandle, path: &Path) -> Result<(), Message> {
+pub fn protected_path(app: &AppHandle, path: &Path) -> Result<(), Message> {
     let home = app.path().home_dir().map_err(|_| UNSAFE)?;
     let config = app.path().app_config_dir().map_err(|_| UNSAFE)?;
     let canonical = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_owned());
@@ -218,7 +218,7 @@ fn progress(app: &AppHandle, repo_id: &str, code: &'static str) {
     );
 }
 
-fn changed(app: &AppHandle, repo_id: &str) {
+pub fn changed(app: &AppHandle, repo_id: &str) {
     let _ = app.emit("app://repo-state-changed", RepoEvent { repo_id });
 }
 
