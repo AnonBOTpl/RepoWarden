@@ -300,6 +300,7 @@
     "details.no_events": "No saved events.",
     "details.more_events": "Show more events",
     "details.open_github": "Open on GitHub",
+    "details.open_repo": "Open {name} on GitHub",
     "details.open_commit": "Open commit {sha} in the browser",
     "details.open_pr": "Open PR #{number} in the browser",
     "notification.configuration": "Configuration warning",

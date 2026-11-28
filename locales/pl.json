@@ -308,6 +308,7 @@
     "details.no_events": "Brak zapisanych zdarzeń.",
     "details.more_events": "Pokaż więcej zdarzeń",
     "details.open_github": "Otwórz na GitHubie",
+    "details.open_repo": "Otwórz {name} na GitHubie",
     "details.open_commit": "Otwórz commit {sha} w przeglądarce",
     "details.open_pr": "Otwórz PR #{number} w przeglądarce",
     "notification.configuration": "Ostrzeżenie dotyczące konfiguracji",

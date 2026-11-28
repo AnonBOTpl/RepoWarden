@@ -120,3 +120,8 @@ Lokalny commit: `e4605a5`.
 - Klikalne są: temat ostatniego commita na liście, commity i PR w szczegółach oraz zdarzenia mające zapisany `url` (wcześniej generowany, ale nieużywany). Błąd otwarcia pokazuje `error.open_link` w widoku, bez blokowania reszty.
 - Weryfikacja: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy) oraz `npm run tauri -- build --debug --no-bundle` z `test:i18n`, `vue-tsc` i Vite.
 - Ograniczenia: otwieranie linków nie było testowane kliknięciem w działającej aplikacji (brak sterowania pulpitem); działa tylko dla adresów GitHub, co jest celowe.
+
+## 2026-11-28 — Link do repozytorium w wierszu
+
+- Ikona obok nazwy repozytorium otwiera `https://github.com/owner/repo` tą samą komendą `open_external_link`; błąd pokazuje `error.open_link`.
+- Weryfikacja: build debug (`npm run tauri -- build --debug --no-bundle`) z `test:i18n`, `vue-tsc` i Vite; testy jednostkowe Rusta pominięte na prośbę użytkownika.

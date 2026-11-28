@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { AlertTriangle, ChevronRight, GitBranch, GitCommitHorizontal, MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, ExternalLink, GitBranch, GitCommitHorizontal, MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, formatDate, formatRelative, t, type Message } from '../i18n'
-import { githubUrl, openExternal } from '../links'
+import { githubRepoUrl, githubUrl, openExternal } from '../links'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
 import type { SyncActivity } from '../sync'
 import RepositoryDetails from './RepositoryDetails.vue'
@@ -76,6 +76,10 @@ function commitRelative(repoId: string) {
 function commitAbsolute(repoId: string) {
   const at = commitOf(repoId)?.at
   return at ? formatDate(new Date(at)) : ''
+}
+
+async function openRepository(repo: RepoConfig) {
+  actionError.value = await openExternal(githubRepoUrl(`${repo.owner}/${repo.repo}`))
 }
 
 async function openCommit(repo: RepoConfig) {
@@ -286,9 +290,12 @@ async function toggle(repo: RepoConfig) {
       <ul v-else class="repo-list">
         <li v-for="repo in visible" :key="repo.id" class="repo-row">
           <div class="repo-info">
-            <h2>
+            <h2 class="repo-title">
               <button type="button" class="repo-name" :aria-label="t('details.open_named', { name: repositoryName(repo) })" @click="openDetails(repo, $event)">
                 <span>{{ repositoryName(repo) }}</span><ChevronRight :size="16" aria-hidden="true" />
+              </button>
+              <button type="button" class="repo-link" :title="t('details.open_github')" :aria-label="t('details.open_repo', { name: repositoryName(repo) })" @click="openRepository(repo)">
+                <ExternalLink :size="15" aria-hidden="true" />
               </button>
             </h2>
             <p class="repo-path">{{ repo.localPath ?? t('repos.mode_watch') }}</p>
@@ -386,6 +393,9 @@ async function toggle(repo: RepoConfig) {
 .repo-row:hover, .repo-row:focus-within { border-color: var(--line-hover); }
 .repo-info { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
 .repo-info h2 { margin: 0; font-size: 16px; }
+.repo-title { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.repo-link { display: grid; flex: none; padding: 3px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
+.repo-link:not(:disabled):hover { background: var(--field); color: var(--link); }
 .repo-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; padding: 0 2px; border-radius: 4px; text-align: start; background: transparent; font-weight: 600; }
 .repo-name svg { flex: none; color: var(--accent); }
 .repo-name:hover { color: var(--accent); }
