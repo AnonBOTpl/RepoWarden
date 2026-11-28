@@ -1,4 +1,5 @@
 import type { Message } from './i18n'
+import type { UpdateMode } from './repositories'
 
 export type GlobalStatus = 'idle' | 'syncing' | 'error' | 'offline' | 'rate_limited'
 export type AuthMode = 'auto' | 'manual'
@@ -8,6 +9,8 @@ export interface AppConfig {
   language: string
   intervals: { high: number; normal: number; low: number }
   maxConcurrency: number
+  notifications: { batchWindowSeconds: number }
+  defaultUpdateMode: UpdateMode
   defaultCloneDir?: string | null
   closeBehavior: 'ask' | 'tray' | 'exit'
   autostart: boolean

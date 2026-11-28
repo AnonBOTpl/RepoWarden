@@ -1,6 +1,6 @@
 use crate::{
     config::{self, BranchesMode, RepoConfig},
-    git::sync::Heads,
+    git::sync::{CommitPreview, Heads},
     i18n::Message,
     pulls::KnownPr,
 };
@@ -38,6 +38,7 @@ pub struct RepoState {
     #[serde(skip_serializing_if = "is_false")]
     git_move_confirmed: bool,
     last_activity_at: Option<DateTime<Utc>>,
+    last_commit: Option<CommitPreview>,
     // A changed URL, checkout, or branch selection starts a fresh baseline.
     source: Option<Source>,
 }
@@ -93,7 +94,7 @@ impl SyncStatus {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct StoredError {
+pub struct StoredError {
     code: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     params: BTreeMap<String, serde_json::Value>,
@@ -124,6 +125,14 @@ impl RepoState {
 
     fn record_activity(&mut self, at: DateTime<Utc>) {
         self.last_activity_at = Some(at);
+    }
+
+    pub fn set_last_commit(&mut self, commit: CommitPreview) {
+        self.last_commit = Some(commit);
+    }
+
+    pub fn has_last_commit(&self) -> bool {
+        self.last_commit.is_some()
     }
 
     pub fn mark_ok(&mut self) {
@@ -257,6 +266,8 @@ pub struct Activity {
     next_check_at: Option<DateTime<Utc>>,
     pause_reason: Option<SyncStatus>,
     last_attempt_failed: bool,
+    last_error: Option<StoredError>,
+    last_commit: Option<CommitPreview>,
     pulls_without_token: bool,
     pulls_paused: bool,
 }
@@ -361,6 +372,8 @@ impl SyncState {
                             },
                             pause_reason,
                             last_attempt_failed: state.last_error.is_some(),
+                            last_error: state.last_error.clone(),
+                            last_commit: state.last_commit.clone(),
                             pulls_without_token: repo.enabled
                                 && repo.track_pull_requests
                                 && state.pulls_without_token,

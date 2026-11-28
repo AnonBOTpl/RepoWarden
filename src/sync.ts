@@ -10,6 +10,8 @@ export type SyncActivity = Record<string, {
   nextCheckAt: string | null
   pauseReason: 'auth_required' | 'not_found' | 'paused' | null
   lastAttemptFailed: boolean
+  lastError: Message | null
+  lastCommit: { sha: string; subject: string; author: string; at: string | null } | null
   pullsWithoutToken: boolean
   pullsPaused: boolean
 }>

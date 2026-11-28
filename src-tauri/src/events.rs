@@ -11,13 +11,12 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 use tokio::{sync::Notify, time::Instant};
 
 const HISTORY_LIMIT: usize = 1000;
 const MAX_BATCH_AGE: Duration = Duration::from_secs(60);
-const ACTIVITY: &str = "app://repo-activity";
 
 #[cfg(test)]
 #[path = "event_tests.rs"]
@@ -231,21 +230,6 @@ pub fn start(app: AppHandle) {
 }
 
 fn deliver(app: &AppHandle, locale: &str, events: &[RepoEvent]) {
-    let visible = app.get_webview_window(crate::MAIN).is_some_and(|window| {
-        matches!(window.is_visible(), Ok(true)) && matches!(window.is_minimized(), Ok(false))
-    });
-    let target = if visible {
-        EventTarget::webview_window(crate::MAIN)
-    } else {
-        EventTarget::app()
-    };
-    let emitted = app.emit_to(target, ACTIVITY, events);
-    if visible {
-        if emitted.is_err() {
-            crate::warn(app, &"error.notification_delivery".into());
-        }
-        return;
-    }
     let (title, body) = notification_text(locale, events);
     if app
         .notification()

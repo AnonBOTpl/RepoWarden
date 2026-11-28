@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { AlertTriangle, ChevronRight, GitBranch, Plus, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, GitBranch, GitCommitHorizontal, MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { errorMessage, formatDate, t, type Message } from '../i18n'
+import { errorMessage, formatDate, formatRelative, t, type Message } from '../i18n'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
 import type { SyncActivity } from '../sync'
 import RepositoryDetails from './RepositoryDetails.vue'
@@ -25,7 +25,9 @@ const query = ref('')
 const order = ref<'name' | 'priority' | 'activity'>('name')
 const page = ref(1)
 const details = shallowRef<RepoConfig | null>(null)
+const openMenu = ref<string | null>(null)
 let detailsOpener: HTMLElement | null = null
+let menuTrigger: HTMLElement | null = null
 const modal = shallowRef<{ kind: 'editor'; repo: RepoConfig | null } | { kind: 'remove'; repo: RepoConfig } | null>(null)
 const compareName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
 let unlisten: UnlistenFn | undefined
@@ -59,6 +61,34 @@ const visible = computed(() => matching.value.slice((page.value - 1) * pageSize,
 
 watch([query, order], () => { page.value = 1 })
 watch(pageCount, (count) => { page.value = Math.min(page.value, count) })
+watch([query, order, page], () => closeMenu())
+
+function commitOf(repoId: string) {
+  return activity.value[repoId]?.lastCommit ?? null
+}
+
+function commitRelative(repoId: string) {
+  const at = commitOf(repoId)?.at
+  return at ? formatRelative(new Date(at)) : ''
+}
+
+function commitAbsolute(repoId: string) {
+  const at = commitOf(repoId)?.at
+  return at ? formatDate(new Date(at)) : ''
+}
+
+function errorText(repoId: string) {
+  const message = activity.value[repoId]?.lastError
+  return message ? t(message) : ''
+}
+
+function timeText(value: string | null | undefined, fallback: string) {
+  return value ? formatRelative(new Date(value)) : t(fallback)
+}
+
+function timeTitle(value: string | null | undefined) {
+  return value ? formatDate(new Date(value)) : ''
+}
 
 async function refresh() {
   if (disposed) return
@@ -83,6 +113,8 @@ async function refresh() {
 }
 
 onMounted(async () => {
+  document.addEventListener('pointerdown', onPointerDown)
+  document.addEventListener('keydown', onKeydown)
   try {
     const stop = await listen('app://repo-state-changed', () => {
       if (disposed || refreshTimer !== undefined) return
@@ -104,6 +136,8 @@ onUnmounted(() => {
   readVersion++
   clearTimeout(refreshTimer)
   unlisten?.()
+  document.removeEventListener('pointerdown', onPointerDown)
+  document.removeEventListener('keydown', onKeydown)
 })
 
 function saved(repo: RepoConfig) {
@@ -138,7 +172,50 @@ async function closeDetails() {
   detailsOpener = null
 }
 
+function toggleMenu(repoId: string, event: MouseEvent) {
+  if (openMenu.value === repoId) {
+    closeMenu(true)
+    return
+  }
+  menuTrigger = event.currentTarget as HTMLElement
+  openMenu.value = repoId
+}
+
+function closeMenu(refocus = false) {
+  openMenu.value = null
+  if (refocus && menuTrigger?.isConnected) menuTrigger.focus()
+  menuTrigger = null
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (!openMenu.value) return
+  if (event.target instanceof Element && event.target.closest('.row-menu')) return
+  closeMenu()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !openMenu.value) return
+  event.stopPropagation()
+  closeMenu(true)
+}
+
+function edit(repo: RepoConfig) {
+  closeMenu()
+  modal.value = { kind: 'editor', repo }
+}
+
+function remove(repo: RepoConfig) {
+  closeMenu()
+  modal.value = { kind: 'remove', repo }
+}
+
+function syncRepo(repo: RepoConfig) {
+  closeMenu()
+  emit('sync', repo)
+}
+
 async function toggle(repo: RepoConfig) {
+  closeMenu()
   if (toggling.value) return
   toggling.value = true
   emit('busyChange', true)
@@ -207,7 +284,7 @@ async function toggle(repo: RepoConfig) {
                 <span>{{ repositoryName(repo) }}</span><ChevronRight :size="16" aria-hidden="true" />
               </button>
             </h2>
-            <p>{{ repo.localPath ?? t('repos.mode_watch') }}</p>
+            <p class="repo-path">{{ repo.localPath ?? t('repos.mode_watch') }}</p>
             <div class="repo-badges">
               <span class="status-badge" :data-tone="repo.priority">{{ t('repos.priority_badge', { priority: t(`repos.priority_${repo.priority}`) }) }}</span>
               <span v-if="!repo.enabled" class="status-badge">{{ t('repos.disabled') }}</span>
@@ -215,33 +292,59 @@ async function toggle(repo: RepoConfig) {
               <span v-else-if="activity[repo.id]?.lastAttemptFailed" class="status-badge" data-tone="closed">{{ t('repos.check_failed') }}</span>
               <span v-else class="status-badge" data-tone="enabled">{{ t('repos.enabled') }}</span>
             </div>
+            <p v-if="commitOf(repo.id)" class="repo-commit" :title="commitOf(repo.id)?.subject ?? t('repos.last_commit')">
+              <GitCommitHorizontal :size="14" aria-hidden="true" />
+              <span class="repo-commit-subject">{{ commitOf(repo.id)?.subject || t('common.unavailable') }}</span>
+              <time v-if="commitOf(repo.id)?.at" :datetime="commitOf(repo.id)?.at ?? undefined" :title="commitAbsolute(repo.id)">{{ commitRelative(repo.id) }}</time>
+            </p>
             <div class="repo-checks">
               <span>{{ t('repos.last_check') }}:
-                <time v-if="activity[repo.id]?.lastCheckedAt" :datetime="activity[repo.id].lastCheckedAt!">{{ formatDate(new Date(activity[repo.id].lastCheckedAt!)) }}</time>
+                <time v-if="activity[repo.id]?.lastCheckedAt" :datetime="activity[repo.id].lastCheckedAt ?? undefined" :title="timeTitle(activity[repo.id]?.lastCheckedAt)">{{ timeText(activity[repo.id]?.lastCheckedAt, 'repos.not_checked') }}</time>
                 <template v-else>{{ t('repos.not_checked') }}</template>
               </span>
               <span v-if="repo.enabled && !activity[repo.id]?.pauseReason">{{ t('repos.next_check') }}:
-                <time v-if="activity[repo.id]?.nextCheckAt" :datetime="activity[repo.id].nextCheckAt!">{{ formatDate(new Date(activity[repo.id].nextCheckAt!)) }}</time>
+                <time v-if="activity[repo.id]?.nextCheckAt" :datetime="activity[repo.id].nextCheckAt ?? undefined" :title="timeTitle(activity[repo.id]?.nextCheckAt)">{{ timeText(activity[repo.id]?.nextCheckAt, 'repos.awaiting_check') }}</time>
                 <template v-else>{{ t('repos.awaiting_check') }}</template>
               </span>
             </div>
+            <p v-if="errorText(repo.id)" class="repo-error">{{ errorText(repo.id) }}</p>
             <p v-if="repo.enabled && repo.trackPullRequests && (activity[repo.id]?.pullsWithoutToken || activity[repo.id]?.pullsPaused)" class="repo-pr-warning">
               <AlertTriangle :size="14" aria-hidden="true" />
               {{ t(activity[repo.id]?.pullsWithoutToken ? 'repos.pr_without_token' : 'sync.pulls_paused') }}
             </p>
           </div>
-          <div class="repo-inline-actions">
+          <div class="repo-actions">
             <button
               v-if="repo.enabled"
               type="button"
               class="repo-button"
               :aria-label="t('sync.repo_named', { name: repositoryName(repo) })"
               :disabled="toggling || props.syncing"
-              @click="emit('sync', repo)"
+              @click="syncRepo(repo)"
             >{{ t('sync.repo') }}</button>
-            <button type="button" class="repo-button row-secondary" :aria-label="t(repo.enabled ? 'repos.disable_named' : 'repos.enable_named', { name: repositoryName(repo) })" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
-            <button type="button" class="repo-button row-secondary" :aria-label="t('repos.edit_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'editor', repo }">{{ t('repos.edit_action') }}</button>
-            <button type="button" class="repo-button row-secondary" :aria-label="t('repos.remove_named', { name: repositoryName(repo) })" :disabled="toggling" @click="modal = { kind: 'remove', repo }">{{ t('repos.remove') }}</button>
+            <div class="row-menu">
+              <button
+                type="button"
+                class="repo-button icon-button"
+                aria-haspopup="menu"
+                :aria-expanded="openMenu === repo.id"
+                :aria-label="t('repos.more_actions_named', { name: repositoryName(repo) })"
+                @click="toggleMenu(repo.id, $event)"
+              >
+                <MoreHorizontal :size="18" aria-hidden="true" />
+              </button>
+              <ul v-if="openMenu === repo.id" class="row-menu-list" role="menu">
+                <li role="none">
+                  <button type="button" role="menuitem" :disabled="toggling" @click="toggle(repo)">{{ t(repo.enabled ? 'repos.disable' : 'repos.enable') }}</button>
+                </li>
+                <li role="none">
+                  <button type="button" role="menuitem" :disabled="toggling" @click="edit(repo)">{{ t('repos.edit_action') }}</button>
+                </li>
+                <li role="none">
+                  <button type="button" role="menuitem" class="danger" :disabled="toggling" @click="remove(repo)">{{ t('repos.remove') }}</button>
+                </li>
+              </ul>
+            </div>
           </div>
         </li>
       </ul>
@@ -267,6 +370,7 @@ async function toggle(repo: RepoConfig) {
 .repo-controls label:first-child { flex: 1 1 200px; }
 .repo-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
 .repo-row, .repos-empty { padding: 14px clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.repo-row { align-items: flex-start; }
 .repo-row:hover, .repo-row:focus-within { border-color: var(--line-hover); }
 .repo-info { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
 .repo-info h2 { margin: 0; font-size: 16px; }
@@ -274,12 +378,38 @@ async function toggle(repo: RepoConfig) {
 .repo-name svg { flex: none; color: var(--accent); }
 .repo-name:hover { color: var(--accent); }
 .repo-info p { margin: 4px 0 0; font-size: .9rem; }
+.repo-path { color: var(--muted); }
 .repo-badges, .repo-checks { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 6px; }
 .repo-checks { color: var(--muted); font-size: .85rem; }
 .repo-checks time { color: #d7e3f1; }
+.repo-commit { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.repo-commit svg { flex: none; align-self: center; color: var(--muted); }
+.repo-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-commit time { flex: none; color: var(--muted); font-size: .85rem; }
+.repo-error { color: #f2d6a0; font-size: .85rem; }
 .repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: #f2d6a0; }
 .repo-pr-warning svg { flex: none; }
-.row-secondary { border-color: transparent; background: transparent; color: var(--muted); }
+.repo-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
+.icon-button { padding: 7px 9px; }
+.row-menu { position: relative; }
+.row-menu-list {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  min-width: 180px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-hover);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 45%);
+}
+.row-menu-list button { width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; text-align: start; background: transparent; color: inherit; font: inherit; }
+.row-menu-list button:not(:disabled):hover, .row-menu-list button:focus-visible { background: var(--field); }
+.row-menu-list button:disabled { opacity: .6; }
+.row-menu-list .danger { color: #ffb6c1; }
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
 .repo-pagination { justify-content: flex-end; margin-top: 14px; }
 .repo-pagination p { margin: 0; }

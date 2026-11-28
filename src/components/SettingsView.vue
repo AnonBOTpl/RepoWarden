@@ -17,6 +17,7 @@ const selectedLanguage = ref(preference.value)
 const authMessages = ref<Message[]>([])
 const gitError = ref(false)
 const priorities = ['high', 'normal', 'low'] as const
+const intervals = ref<Record<typeof priorities[number], number>>({ high: 5, normal: 30, low: 360 })
 
 function changeLanguage() {
   return run(async () => {
@@ -44,6 +45,11 @@ onMounted(() => {
   void invoke<AppConfig>('get_config').then((value) => {
     config.value = value
     savedMode.value = value.authMode
+    intervals.value = {
+      high: value.intervals.high / 60,
+      normal: value.intervals.normal / 60,
+      low: value.intervals.low / 60,
+    }
   }).catch(() => {
     settingsMessage.value = { code: 'error.settings_load' }
   })
@@ -77,11 +83,19 @@ async function saveConfig(event: SubmitEvent) {
   if (!config.value || !(event.currentTarget instanceof HTMLFormElement)) return
   const invalid = event.currentTarget.querySelector<HTMLInputElement>('input:invalid')
   if (invalid) {
-    settingsMessage.value = { code: invalid.name === 'maxConcurrency' ? 'error.config_concurrency' : 'error.config_intervals' }
+    settingsMessage.value = {
+      code: invalid.name === 'maxConcurrency' ? 'error.config_concurrency'
+        : invalid.name === 'batchWindow' ? 'error.config_notifications' : 'error.config_intervals',
+    }
     invalid.focus()
     return
   }
   const next = config.value
+  next.intervals = {
+    high: Math.round(intervals.value.high * 60),
+    normal: Math.round(intervals.value.normal * 60),
+    low: Math.round(intervals.value.low * 60),
+  }
   await run(async () => {
     try {
       await invoke('save_config', { config: next })
@@ -169,10 +183,14 @@ defineExpose({ rememberCloseAction })
           <div class="intervals">
             <label v-for="priority in priorities" :key="priority">
               {{ t(`settings.priority_${priority}`) }}
-              <input v-model.number="config.intervals[priority]" type="number" min="60" max="4294967295" step="1" required />
+              <input v-model.number="intervals[priority]" name="intervals" type="number" min="1" max="71582788" step="any" required />
             </label>
           </div>
           <p>{{ t('settings.intervals') }}</p>
+          <label>
+            {{ t('settings.batch_window') }}
+            <input v-model.number="config.notifications.batchWindowSeconds" name="batchWindow" type="number" min="0" max="600" step="1" required />
+          </label>
           <label>
             {{ t('settings.concurrency') }}
             <input v-model.number="config.maxConcurrency" name="maxConcurrency" type="number" min="1" max="6" step="1" required />

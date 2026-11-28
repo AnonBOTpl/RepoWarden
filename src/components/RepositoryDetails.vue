@@ -74,7 +74,11 @@ onUnmounted(() => {
         <ul v-else>
           <li v-for="commit in data.commits" :key="commit.sha">
             <strong>{{ commit.subject || t('common.unavailable') }}</strong>
-            <div class="details-meta"><code>{{ commit.sha.slice(0, 12) }}</code><span v-if="commit.author">{{ commit.author }}</span></div>
+            <div class="details-meta">
+              <code>{{ commit.sha.slice(0, 12) }}</code>
+              <span v-if="commit.author">{{ commit.author }}</span>
+              <time v-if="commit.at" :datetime="commit.at">{{ formatDate(new Date(commit.at)) }}</time>
+            </div>
           </li>
         </ul>
       </section>

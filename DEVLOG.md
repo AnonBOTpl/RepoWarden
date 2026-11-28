@@ -100,3 +100,15 @@ Lokalny commit: `e4605a5`.
 - Domyślny rozmiar zwiększono do 1320 × 980 pikseli logicznych, zachowując ograniczenie do obszaru roboczego. Treść może rozciągnąć się do 1200 px.
 - Formularz repozytorium ma szerokość do 840 px. Opcje klonowania i PR układają się obok siebie, gdy jest miejsce. Na małym ekranie przewijanie w pionie pozostaje dostępne, aby dało się dotrzeć do zapisu.
 - Windows 11/WebView2 potwierdziły brak pasków przewijania formularza w PL i EN przy 1320 × 980 oraz dostęp do zapisu przy 480 × 420 bez poziomego przepełnienia. Przeszły `cargo check`, `cargo clippy`, `vue-tsc` i `npm run tauri -- build --debug --no-bundle`.
+
+## 2026-11-28 — Poprawki UX i powiadomień po audycie
+
+- Motyw: karta `#2b323c` na tle `#151619` (kontrast 1,40:1, wcześniej 1,16:1), obramowanie `#4d5764` (1,76:1 wobec karty, wcześniej 1,53:1) oraz nowe, ciemniejsze pole formularzy `--field: #22272f`. Pola edycyjne odcinają się teraz od karty, a karty od tła bez sztucznych gradientów.
+- Wiersz listy ma tylko stałą akcję „Synchronizuj”; edycja, włączanie/wyłączanie i usuwanie przeniesiono do menu przycisku „więcej akcji” (ARIA `menu`, zamykanie klawiszem Escape i kliknięciem poza menu, powrót fokusu do przycisku).
+- Lista pokazuje ostatni commit (temat i datę), a daty sprawdzeń i commitów są względne („5 minut temu”, „za 2 godziny”) z pełną datą w podpowiedzi. Przy nieudanej próbie wiersz pokazuje przyczynę z zapisanego stanu, więc nie trzeba otwierać dziennika ani szczegółów.
+- `CommitPreview` ma opcjonalne `at`; `git log` zwraca `%cI`, a REST `compare` datę committera. Stan repozytorium zapisuje `lastCommit`, a `get_sync_activity` zwraca `lastCommit` i `lastError`. Odczyty Git dla listy zdarzają się tylko przy baseline, zmianie commitów lub braku zapisanego commita, nie przy każdym odświeżeniu; brakujący wpis uzupełnia najbliższy cykl, także dla repozytoriów z gotowym baseline.
+- Usunięto toast w oknie (`ActivityToast`, zdarzenie `app://repo-activity`). Powiadomienia o zdarzeniach są wyłącznie systemowe i wysyłane także przy widocznym oknie; szczegóły nadal trafiają do dziennika i historii. `PLAN.md` i `SPEC.md` opisują nowe zachowanie.
+- Ustawienia: interwały priorytetów są w minutach (zapis nadal w sekundach), a okno zbierania powiadomień (`notifications.batchWindowSeconds`) ma pole 0–600 s i walidację w backendzie. Typ `AppConfig` obejmuje `notifications` i `defaultUpdateMode`.
+- Drobiazgi: odczyt historii zdarzeń nie ustawia już ogólnego błędu startu (ma własne ostrzeżenie), ostrzeżenia o plikach mają unikalne klucze, a lista pokazuje powód błędu także po restarcie.
+- Weryfikacja: `cargo fmt --check`, `cargo check --locked --offline`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy) oraz `npm run build` (`test:i18n`, `vue-tsc`, Vite).
+- Ograniczenia: linki do GitHuba w szczegółach nadal wymagają `tauri-plugin-opener` (nowa zależność, czeka na zgodę); zmiany nie były oglądane w uruchomionej aplikacji na Windows 11 — do sprawdzenia wzrokowego pozostaje kontrast, menu wiersza i układ przy 480 × 420.

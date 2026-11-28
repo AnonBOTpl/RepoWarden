@@ -47,12 +47,12 @@ Skopiuj `./generated-icons` do `src-tauri/icons` i skonfiguruj `bundle.icon` (`3
   "count": 3,
   "oldSha": "a1b2c3d",
   "newSha": "d4e5f6a",
-  "commitsPreview": [{ "sha": "d4e5f6a", "subject": "Fix crash", "author": "Jan" }],
+  "commitsPreview": [{ "sha": "d4e5f6a", "subject": "Fix crash", "author": "Jan", "at": "2026-11-24T21:58:00Z" }],
   "url": "https://github.com/owner/repo/compare/a1b2c3d...d4e5f6a",
   "at": "2026-11-24T22:00:00Z"
 }
 ```
-Dozwolone `kind`: `commits_pushed`, `force_pushed`, `branch_created`, `branch_deleted`, `pr_opened`, `pr_ready` (draft → open), `pr_merged`, `pr_closed`, `pr_reopened`, `pr_pushed` (nowe commity w PR, domyślnie wyłączone), `repo_unavailable`. `commitsPreview` ma maks. 5 wpisów.
+Dozwolone `kind`: `commits_pushed`, `force_pushed`, `branch_created`, `branch_deleted`, `pr_opened`, `pr_ready` (draft → open), `pr_merged`, `pr_closed`, `pr_reopened`, `pr_pushed` (nowe commity w PR, domyślnie wyłączone), `repo_unavailable`. `commitsPreview` ma maks. 5 wpisów; `at` jest opcjonalną datą commita.
 
 ### 3.2. Baseline
 Gdy `state.repos[id].baselineDone == false`, pierwszy udany odczyt Git zapisuje `remoteHeads` i ustawia `baselineDone = true` bez zdarzeń. Pull Requesty mają osobny `pullsBaselineDone`: brak tokena, blokada API lub błąd REST nie cofają udanego cyklu Git i nie kończą baseline PR. Pierwszy udany odczyt PR zapisuje `knownPrs`, kursor i ETag bez zdarzeń.
@@ -62,9 +62,9 @@ Per repozytorium: `muted` (brak powiadomień, zdarzenia nadal trafiają do logu)
 
 ### 3.4. EventBatcher (powiadomienia zbiorcze)
 - Backend zbiera zdarzenia w buforze. Flush następuje po `notifications.batchWindowSeconds` (domyślnie 20 s) ciszy lub najpóźniej po 60 s od pierwszego zdarzenia w buforze.
-- Flush emituje `app://repo-activity` z **tablicą** zdarzeń dopuszczonych do powiadomień.
-- Okno widoczne i niezminimalizowane: zdarzenie jest kierowane do głównego WebView, który pokazuje jeden zgrupowany in-app toast.
-- Okno ukryte/zminimalizowane: zdarzenie jest kierowane do aplikacji (nie do głównego WebView), a backend wysyła jedno powiadomienie systemowe (`app.notification().builder()`).
+- Flush wysyła jedno powiadomienie systemowe (`app.notification().builder()`) z **tablicą** zdarzeń dopuszczonych do powiadomień, niezależnie od widoczności okna; aplikacja nie wyświetla toastów w oknie.
+- Powiadomienie systemowe jest wysyłane także przy widocznym oknie; aplikacja nie pokazuje toastów.
+- Treść powiadomienia zależy od liczby zdarzeń:
   - 1 zdarzenie: konkretny tytuł i treść.
   - więcej: tytuł „RepoWarden: N zmian w M repozytoriach”, treść to pierwsze 3 linie + „i K więcej”.
 - Każde zdarzenie, niezależnie od grupowania, trafia osobno do logu (`events.json`, `app://log-entry`).
@@ -289,7 +289,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów w kolejności o
 - `remove_repository(repoId, deleteFiles: bool) -> Result<(), Message>`.
 - `sync_now(repoId: Option<String>) -> Result<(), Message>` — kolejkuje włączone klony i repozytoria `watch` zgodnie z §6. Dostępna z listy i zasobnika.
 - `get_sync_status() -> { status, resetAt? }` — aktualny status harmonogramu, patrz §6.3.
-- `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt, nextCheckAt, pauseReason, lastAttemptFailed, pullsWithoutToken, pullsPaused }>` — dane bieżącego zakresu śledzenia. `lastCheckedAt` uwzględnia też nieudaną próbę. `nextCheckAt` jest terminem kwalifikacji do kolejki (nie gwarancją startu), uwzględnia backoff i zmiany interwału. `null` bez blokady oznacza gotowość do sprawdzenia. Dla wyłączonego lub wstrzymanego repo `nextCheckAt` jest `null`; `pauseReason` zawiera `auth_required`, `not_found`, `paused` lub `null`. Nowe repozytoria bez zapisanego stanu mogą nie mieć wpisu.
+- `get_sync_activity() -> Map<repoId, { lastActivityAt, lastCheckedAt, nextCheckAt, pauseReason, lastAttemptFailed, lastError, lastCommit, pullsWithoutToken, pullsPaused }>` — dane bieżącego zakresu śledzenia. `lastCheckedAt` uwzględnia też nieudaną próbę. `nextCheckAt` jest terminem kwalifikacji do kolejki (nie gwarancją startu), uwzględnia backoff i zmiany interwału. `null` bez blokady oznacza gotowość do sprawdzenia. Dla wyłączonego lub wstrzymanego repo `nextCheckAt` jest `null`; `pauseReason` zawiera `auth_required`, `not_found`, `paused` lub `null`. Nowe repozytoria bez zapisanego stanu mogą nie mieć wpisu. `lastError` zawiera kod i parametry ostatniego błędu (lub `null`), a `lastCommit` — temat, autora i opcjonalną datę najnowszego śledzonego commita (lub `null`); oba pola pochodzą z zapisanego stanu, więc odczyt listy nie uruchamia Git.
 - `get_sync_state_warning() -> Option<Message>` — ostrzeżenie o odczycie `state.json`.
 - `get_repo_details(repoId) -> Result<RepoDetails, Message>` — `{ repoName, mode, commits, commitsWarning, pulls, trackPullRequests, pullsBaselineDone, pullsWithoutToken, pullsPaused, events }`. `clone`: do pięciu ostatnich commitów z zapisanych w stanie zdalnych SHA, a przed baseline z lokalnych referencji `origin/*` śledzonych gałęzi. Odczyt używa lokalnego Git bez pobierania. `watch`: do pięciu różnych podglądów z zapisanych zdarzeń, bez nowych zapytań REST; nie jest to pełna ani najnowsza historia gałęzi. `pulls` to lista `{ number, status, headSha, updatedAt, title }` z bieżącego stanu, od najnowszej zmiany. `events` zawiera historię przypisaną do bieżącego repozytorium.
 - `get_events(limit: u32, repoId: Option<String>) -> Vec<RepoEvent>` — od najnowszego wpisu; `repoId = null` obejmuje całą historię.
@@ -300,7 +300,7 @@ Tablica `RepoEvent` (sekcja 3.1), maks. 1000 najnowszych wpisów w kolejności o
 ### 8.2. Zdarzenia (`app.emit`)
 - `app://close-requested` — modal zamykania.
 - `app://sync-status` — obiekt `{ status, resetAt? }`, patrz §6.3.
-- `app://repo-activity` — tablica `RepoEvent` z jednego flush `EventBatcher`.
+
 - `app://repo-state-changed` — `{ repoId }`, odświeżenie listy/szczegółów.
 - `app://log-entry` — pojedynczy wpis logu (zdarzenia, ostrzeżenia, postęp klonowania). Wpis synchronizacji zawiera `{repoId, repoName, at, level, code, params?}` oraz opcjonalne `event: RepoEvent`. Nie zawiera surowego stderr.
 

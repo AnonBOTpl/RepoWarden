@@ -2,10 +2,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { AlertTriangle } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import ActivityToast from './components/ActivityToast.vue'
 import CloseDialog from './components/CloseDialog.vue'
 import RepositoriesView from './components/RepositoriesView.vue'
 import TitleBar from './components/TitleBar.vue'
@@ -18,7 +16,6 @@ import { isSyncLogEntry, type LogEntry, type SyncLogEntry, type SyncStatus } fro
 
 const appWindow = getCurrentWindow()
 const closeDialog = ref<InstanceType<typeof CloseDialog> | null>(null)
-const activityToast = ref<InstanceType<typeof ActivityToast> | null>(null)
 const warning = ref<Message | null>(null)
 const storageWarnings = ref<Message[]>([])
 const status = ref<SyncStatus>({ status: 'idle' })
@@ -88,9 +85,6 @@ async function sync(repo: RepoConfig | null) {
 onMounted(async () => {
   try {
     unlisten.push(await appWindow.listen('app://close-requested', () => closeDialog.value?.open()))
-    unlisten.push(await getCurrentWebviewWindow().listen<RepoEvent[]>('app://repo-activity', ({ payload }) => {
-      activityToast.value?.show(payload)
-    }))
     unlisten.push(await listen<LogEntry>('app://log-entry', ({ payload }) => {
       if (isSyncLogEntry(payload)) appendSyncLog(payload)
       else if (payload.level === 'warning') warning.value = payload
@@ -106,17 +100,20 @@ onMounted(async () => {
     const stateWarning = await invoke<Message | null>('get_sync_state_warning')
     const eventsWarning = await invoke<Message | null>('get_events_warning')
     storageWarnings.value = [stateWarning, eventsWarning].filter(message => message !== null)
-    await restoreEventLog()
   } catch {
     warning.value = { code: 'error.startup' }
-  } finally {
-    ready.value = true
-    try {
-      await appWindow.show()
-      await appWindow.setFocus()
-    } catch {
-      warning.value = { code: 'error.window_show' }
-    }
+  }
+  ready.value = true
+  try {
+    await restoreEventLog()
+  } catch {
+    // An unreadable history already has its own warning; the live log keeps working.
+  }
+  try {
+    await appWindow.show()
+    await appWindow.setFocus()
+  } catch {
+    warning.value = { code: 'error.window_show' }
   }
 })
 
@@ -138,7 +135,7 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
       <AlertTriangle :size="18" aria-hidden="true" />
       <div>
         <div v-if="warning || storageWarnings.length" role="alert">
-          <div v-for="message in storageWarnings" :key="message.code">{{ t(message) }}</div>
+          <div v-for="(message, index) in storageWarnings" :key="`${index}-${message.code}`">{{ t(message) }}</div>
           <div v-if="warning">{{ t(warning) }}</div>
         </div>
         <div v-if="syncNotice" role="status">{{ syncNotice }}</div>
@@ -154,7 +151,6 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
       />
     </div>
     <div class="activity-dock">
-      <ActivityToast ref="activityToast" />
       <SyncLog v-if="ready" :entries="syncLog" />
     </div>
   </main>

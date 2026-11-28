@@ -57,6 +57,18 @@ export function formatNumber(value: number) {
   return new Intl.NumberFormat(active.value).format(value)
 }
 
+export function formatRelative(value: Date, now = new Date()) {
+  if (Number.isNaN(value.getTime())) return t('common.unavailable')
+  const diff = value.getTime() - now.getTime()
+  const abs = Math.abs(diff)
+  const formatter = new Intl.RelativeTimeFormat(active.value, { numeric: 'auto' })
+  if (abs < 45_000) return formatter.format(0, 'second')
+  if (abs < 45 * 60_000) return formatter.format(Math.round(diff / 60_000), 'minute')
+  if (abs < 22 * 3_600_000) return formatter.format(Math.round(diff / 3_600_000), 'hour')
+  if (abs < 26 * 86_400_000) return formatter.format(Math.round(diff / 86_400_000), 'day')
+  return formatDate(value)
+}
+
 export function formatDate(value: Date) {
   return Number.isNaN(value.getTime()) ? t('common.unavailable')
     : new Intl.DateTimeFormat(active.value, { dateStyle: 'medium', timeStyle: 'short' }).format(value)

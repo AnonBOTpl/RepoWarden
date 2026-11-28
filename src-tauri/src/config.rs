@@ -231,6 +231,9 @@ impl AppConfig {
         {
             return Err("error.config_intervals".into());
         }
+        if self.notifications.batch_window_seconds > 600 {
+            return Err("error.config_notifications".into());
+        }
         if self
             .default_clone_dir
             .as_ref()

@@ -1,7 +1,7 @@
 import type { Message } from './i18n'
 import type { RepositoryMode } from './repositories'
 
-export type CommitPreview = { sha: string; subject: string; author: string }
+export type CommitPreview = { sha: string; subject: string; author: string; at?: string | null }
 export type PullStatus = 'open' | 'draft' | 'merged' | 'closed'
 export type Pull = { number: number; status: PullStatus; headSha: string; updatedAt: string; title: string }
 

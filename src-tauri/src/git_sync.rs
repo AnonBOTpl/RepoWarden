@@ -334,7 +334,7 @@ impl Checkout {
                     "--no-show-signature",
                     "--encoding=UTF-8",
                     "-z",
-                    "--format=%h%x00%an%x00%s",
+                    "--format=%h%x00%an%x00%s%x00%cI",
                     "-n",
                     "5",
                     "--stdin",
@@ -356,16 +356,19 @@ impl Checkout {
             .ok_or(FAILED)?
             .split('\0')
             .collect();
-        let (previews, extra) = fields.as_chunks::<3>();
+        let (previews, extra) = fields.as_chunks::<4>();
         if !extra.is_empty() {
             return Err(FAILED.into());
         }
         Ok(previews
             .iter()
-            .map(|[sha, author, subject]| CommitPreview {
+            .map(|[sha, author, subject, date]| CommitPreview {
                 sha: (*sha).into(),
                 author: (*author).into(),
                 subject: (*subject).into(),
+                at: chrono::DateTime::parse_from_rfc3339(date)
+                    .ok()
+                    .map(|at| at.with_timezone(&chrono::Utc)),
             })
             .collect())
     }
@@ -565,6 +568,8 @@ pub struct CommitPreview {
     pub sha: String,
     pub subject: String,
     pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[cfg(test)]

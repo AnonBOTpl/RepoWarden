@@ -4,10 +4,11 @@
   font-size: 14px;
   color: #edf0f2;
   background: #151619;
-  --surface: #20242b;
-  --surface-hover: #282e37;
-  --line: #3a424d;
-  --line-hover: #535964;
+  --surface: #2b323c;
+  --surface-hover: #353d49;
+  --field: #22272f;
+  --line: #4d5764;
+  --line-hover: #6d7887;
   --muted: #afb4bd;
   --accent: #a4d7c0;
   --workspace-width: 1200px;
@@ -71,7 +72,6 @@ button:not(:disabled) { cursor: pointer; }
 main { display: grid; height: calc(100vh - 44px); grid-template-rows: auto minmax(0, 1fr) auto; row-gap: 8px; padding: 8px clamp(12px, 3vw, 32px) 12px; }
 .app-content { display: grid; grid-row: 2; min-width: 0; align-items: start; align-content: start; overflow: auto; scrollbar-gutter: stable both-edges; }
 .activity-dock { grid-row: 3; width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; }
-.toast-region:has(.toast) + .sync-log .log-scroll { max-height: min(110px, 12vh); }
 .warning {
   display: flex;
   grid-row: 1;
@@ -121,8 +121,8 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .dialog-actions button:disabled { opacity: 0.6; }
 .dialog-actions .text-button { background: transparent; color: var(--muted); }
 .dialog-actions .text-button:not(:disabled):hover { background: #303239; }
-.dialog-actions .secondary-button { border-color: var(--line); background: #27292e; }
-.dialog-actions .secondary-button:not(:disabled):hover { background: #34373f; }
+.dialog-actions .secondary-button { border-color: var(--line); background: var(--field); }
+.dialog-actions .secondary-button:not(:disabled):hover { background: var(--surface-hover); }
 .dialog-actions .primary-button { background: var(--accent); color: #14241d; font-weight: 600; }
 .dialog-actions .primary-button:not(:disabled):hover { background: #b8e6d1; }
 .dialog-actions .primary-button:focus-visible { outline-color: #14241d; }
@@ -136,7 +136,7 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .repo-form input:not([type='checkbox']), .repo-form select { width: 100%; }
 .repo-input, .repo-button, .repo-form fieldset input:not([type='checkbox']), .repo-form select, .repo-form fieldset button {
   min-height: 36px; min-width: 0; padding: 7px 9px; border: 1px solid var(--line);
-  border-radius: 7px; background: #27292e; color: inherit; font: inherit;
+  border-radius: 7px; background: var(--field); color: inherit; font: inherit;
 }
 .repo-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .repo-inline-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -162,7 +162,7 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .settings-card .checkbox { display: flex; gap: 8px; }
 .settings-card input, .settings-card select, .settings-card button {
   min-width: 0; font: inherit; color: inherit; padding: 7px 9px;
-  border: 1px solid var(--line); border-radius: 7px; background: #27292e;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--field);
 }
 .settings-card select, .settings-card input:not([type='checkbox']) { width: 100%; }
 .settings-card input[type='checkbox'] { margin: 0; accent-color: var(--accent); }
@@ -184,7 +184,6 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 
 @media (max-height: 540px) {
   .warning { max-height: 15vh; overflow: auto; align-items: start; }
-  .toast-region:has(.toast) + .sync-log .log-scroll { max-height: 9vh; }
 }
 
 :is(.repo-button, .repo-form fieldset button, .settings-card button):not(:disabled):hover {

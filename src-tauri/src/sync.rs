@@ -265,7 +265,7 @@ async fn clone_cycle(
     repo: &RepoConfig,
     state: &RepoState,
     remote: &Remote<'_>,
-) -> Result<(Heads, Vec<RepoEvent>, Vec<Message>), Message> {
+) -> Result<(Heads, Vec<RepoEvent>, Vec<Message>, Option<CommitPreview>), Message> {
     let path = repo.local_path.as_deref().ok_or("error.sync_checkout")?;
     let path = repo_paths::normalize(path)?;
     repositories::protected_path(app, &path)?;
@@ -306,7 +306,17 @@ async fn clone_cycle(
             return Err(redirect.clone());
         }
     }
-    Ok((heads, events, outcomes))
+    // Read the newest tracked commit once per baseline or change, not on every list refresh.
+    let last_commit = if !state.baseline_done || !events.is_empty() || !state.has_last_commit() {
+        checkout
+            .recent_commits(&heads)
+            .await
+            .ok()
+            .and_then(|previews| previews.into_iter().max_by_key(|commit| commit.at))
+    } else {
+        None
+    };
+    Ok((heads, events, outcomes, last_commit))
 }
 
 #[derive(Deserialize)]
@@ -335,11 +345,17 @@ struct CompareCommit {
 struct CompareDetails {
     message: String,
     author: Option<CompareAuthor>,
+    committer: Option<CompareCommitter>,
 }
 
 #[derive(Deserialize)]
 struct CompareAuthor {
     name: String,
+}
+
+#[derive(Deserialize)]
+struct CompareCommitter {
+    date: String,
 }
 
 impl Comparison {
@@ -351,20 +367,22 @@ impl Comparison {
                     .commits
                     .into_iter()
                     .take(5)
-                    .map(|entry| CommitPreview {
-                        sha: entry.sha,
-                        subject: entry
-                            .commit
-                            .message
-                            .lines()
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        author: entry
-                            .commit
-                            .author
-                            .map(|author| author.name)
-                            .unwrap_or_default(),
+                    .map(|entry| {
+                        let CompareDetails {
+                            message,
+                            author,
+                            committer,
+                        } = entry.commit;
+                        CommitPreview {
+                            sha: entry.sha,
+                            subject: message.lines().next().unwrap_or_default().to_owned(),
+                            author: author.map(|author| author.name).unwrap_or_default(),
+                            at: committer
+                                .and_then(|committer| {
+                                    DateTime::parse_from_rfc3339(&committer.date).ok()
+                                })
+                                .map(|at| at.with_timezone(&Utc)),
+                        }
                     })
                     .collect();
             }
@@ -572,7 +590,7 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
         async {
             let heads = selected_heads(repo, git::remote_heads(&remote, None).await?)?;
             let events = detect(repo, &state, &heads, Utc::now());
-            Ok((heads, events, Vec::new()))
+            Ok((heads, events, Vec::new(), None))
         }
         .await
     } else {
@@ -581,7 +599,7 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
         result
     };
     let mut result = match git_result {
-        Ok((heads, branch_events, git_outcomes)) => {
+        Ok((heads, branch_events, git_outcomes, last_commit)) => {
             events = branch_events;
             outcomes = git_outcomes;
             let api_result = api_cycle(
@@ -594,6 +612,16 @@ pub async fn run_repo(app: &AppHandle, repo: &RepoConfig, manual: bool) -> Resul
                 &mut outcomes,
             )
             .await;
+            let preview = last_commit.or_else(|| {
+                events
+                    .iter()
+                    .flat_map(|event| event.commits_preview.iter())
+                    .max_by_key(|commit| commit.at)
+                    .cloned()
+            });
+            if let Some(preview) = preview {
+                state.set_last_commit(preview);
+            }
             state.update_heads(Utc::now(), heads, !events.is_empty());
             api_result
         }
