@@ -276,6 +276,7 @@
     "error.events_recovered": "Event history was damaged. Backup: {backup}.",
     "error.events_save": "Could not save event history. Sync kept the previous branch and PR state.",
     "error.details_load": "Could not load repository details.",
+    "error.open_link": "Could not open the link in the browser.",
     "details.open": "Details",
     "details.open_named": "Details for {name}",
     "details.back": "Back to repositories",
@@ -298,6 +299,9 @@
     "details.events": "Event history",
     "details.no_events": "No saved events.",
     "details.more_events": "Show more events",
+    "details.open_github": "Open on GitHub",
+    "details.open_commit": "Open commit {sha} in the browser",
+    "details.open_pr": "Open PR #{number} in the browser",
     "notification.configuration": "Configuration warning",
     "notification.changes": {
       "one": "{count} change",

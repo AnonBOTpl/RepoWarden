@@ -112,3 +112,11 @@ Lokalny commit: `e4605a5`.
 - Drobiazgi: odczyt historii zdarzeń nie ustawia już ogólnego błędu startu (ma własne ostrzeżenie), ostrzeżenia o plikach mają unikalne klucze, a lista pokazuje powód błędu także po restarcie.
 - Weryfikacja: `cargo fmt --check`, `cargo check --locked --offline`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy) oraz `npm run build` (`test:i18n`, `vue-tsc`, Vite).
 - Ograniczenia: linki do GitHuba w szczegółach nadal wymagają `tauri-plugin-opener` (nowa zależność, czeka na zgodę); zmiany nie były oglądane w uruchomionej aplikacji na Windows 11 — do sprawdzenia wzrokowego pozostaje kontrast, menu wiersza i układ przy 480 × 420.
+
+## 2026-11-28 — Linki GitHub i wyróżnienie ostatniego commita
+
+- Ostatni commit na liście ma własny akcent `--link: #9cc4ee` (jasny błękit) zamiast koloru tekstu; data obok pozostaje wyciszona. Ten sam kolor służy linkom w szczegółach, więc elementy klikalne są spójne z resztą motywu.
+- Dodano `tauri-plugin-opener` oraz komendę `open_external_link`, która przyjmuje wyłącznie `https://github.com` bez portu i danych logowania; walidacja odbywa się w Ruście, a nie tylko w interfejsie.
+- Klikalne są: temat ostatniego commita na liście, commity i PR w szczegółach oraz zdarzenia mające zapisany `url` (wcześniej generowany, ale nieużywany). Błąd otwarcia pokazuje `error.open_link` w widoku, bez blokowania reszty.
+- Weryfikacja: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy) oraz `npm run tauri -- build --debug --no-bundle` z `test:i18n`, `vue-tsc` i Vite.
+- Ograniczenia: otwieranie linków nie było testowane kliknięciem w działającej aplikacji (brak sterowania pulpitem); działa tylko dla adresów GitHub, co jest celowe.

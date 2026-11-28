@@ -6,6 +6,7 @@ mod details;
 mod events;
 mod git;
 mod i18n;
+mod links;
 mod pulls;
 mod repo_paths;
 mod repositories;
@@ -286,6 +287,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             let sync = SyncState::open(&directory);
@@ -356,7 +358,8 @@ fn main() {
             get_sync_state_warning,
             events::get_events,
             events::get_events_warning,
-            details::get_repo_details
+            details::get_repo_details,
+            links::open_external_link
         ])
         .run(tauri::generate_context!())
         .expect("Could not start the Tauri runtime");

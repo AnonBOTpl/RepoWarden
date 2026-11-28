@@ -284,6 +284,7 @@
     "error.events_recovered": "Historia zdarzeń była uszkodzona. Kopia: {backup}.",
     "error.events_save": "Nie zapisano historii zdarzeń. Synchronizacja zachowała poprzedni stan gałęzi i PR.",
     "error.details_load": "Nie udało się wczytać szczegółów repozytorium.",
+    "error.open_link": "Nie udało się otworzyć linku w przeglądarce.",
     "details.open": "Szczegóły",
     "details.open_named": "Szczegóły repozytorium {name}",
     "details.back": "Wróć do listy",
@@ -306,6 +307,9 @@
     "details.events": "Historia zdarzeń",
     "details.no_events": "Brak zapisanych zdarzeń.",
     "details.more_events": "Pokaż więcej zdarzeń",
+    "details.open_github": "Otwórz na GitHubie",
+    "details.open_commit": "Otwórz commit {sha} w przeglądarce",
+    "details.open_pr": "Otwórz PR #{number} w przeglądarce",
     "notification.configuration": "Ostrzeżenie dotyczące konfiguracji",
     "notification.changes": {
       "one": "{count} zmiana",

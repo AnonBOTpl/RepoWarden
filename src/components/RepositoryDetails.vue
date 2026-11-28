@@ -2,13 +2,15 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { eventMessage, type PullStatus, type RepoDetails } from '../events'
+import { eventMessage, type PullStatus, type RepoDetails, type RepoEvent } from '../events'
 import { errorMessage, formatDate, formatNumber, t, type Message } from '../i18n'
+import { githubUrl, openExternal } from '../links'
 
 const props = defineProps<{ repoId: string; repoName: string }>()
 const emit = defineEmits<{ back: [] }>()
 const data = shallowRef<RepoDetails>()
 const error = ref<Message>()
+const linkError = ref<Message>()
 const heading = ref<HTMLElement>()
 const pullStatus = ref<PullStatus | 'all'>('all')
 const statuses = ['open', 'draft', 'merged', 'closed'] as const
@@ -20,6 +22,14 @@ watch(pullStatus, () => { pullLimit.value = pageSize })
 let unlisten: UnlistenFn | undefined
 let disposed = false
 let request = 0
+
+async function openLink(url: string) {
+  linkError.value = (await openExternal(url)) ?? undefined
+}
+
+function openEvent(event: RepoEvent) {
+  if (event.url) void openLink(event.url)
+}
 
 async function refresh() {
   if (disposed) return
@@ -64,6 +74,7 @@ onUnmounted(() => {
       <p class="dialog-error" role="alert">{{ t(error) }}</p>
       <button type="button" class="repo-button" @click="refresh">{{ t('repos.retry') }}</button>
     </div>
+    <p v-if="linkError" class="dialog-error" role="alert">{{ t(linkError) }}</p>
     <p v-if="!data && !error" role="status">{{ t('details.loading') }}</p>
     <template v-if="data">
       <section class="details-panel" aria-labelledby="details-commits">
@@ -73,7 +84,9 @@ onUnmounted(() => {
         <p v-else-if="!data.commits.length">{{ t('details.no_commits') }}</p>
         <ul v-else>
           <li v-for="commit in data.commits" :key="commit.sha">
-            <strong>{{ commit.subject || t('common.unavailable') }}</strong>
+            <strong>
+              <button type="button" class="link-button" :aria-label="t('details.open_commit', { sha: commit.sha.slice(0, 12) })" @click="openLink(githubUrl(data.repoName, `commit/${commit.sha}`))">{{ commit.subject || t('common.unavailable') }}</button>
+            </strong>
             <div class="details-meta">
               <code>{{ commit.sha.slice(0, 12) }}</code>
               <span v-if="commit.author">{{ commit.author }}</span>
@@ -99,7 +112,9 @@ onUnmounted(() => {
           <p v-if="!pulls.length && data.pullsBaselineDone">{{ t('details.no_pulls') }}</p>
           <ul v-if="pulls.length">
             <li v-for="pull in pulls.slice(0, pullLimit)" :key="pull.number">
-              <strong>#{{ formatNumber(pull.number) }} {{ pull.title }}</strong>
+              <strong>
+                <button type="button" class="link-button" :aria-label="t('details.open_pr', { number: pull.number })" @click="openLink(githubUrl(data.repoName, `pull/${pull.number}`))">#{{ formatNumber(pull.number) }} {{ pull.title }}</button>
+              </strong>
               <div class="details-meta">
                 <span class="status-badge" :data-tone="pull.status">{{ t(`details.pull_${pull.status}`) }}</span>
                 <time :datetime="pull.updatedAt">{{ formatDate(new Date(pull.updatedAt)) }}</time>
@@ -115,7 +130,10 @@ onUnmounted(() => {
         <ol v-else>
           <li v-for="event in data.events.slice(0, eventLimit)" :key="event.id">
             <div>{{ t(eventMessage(event, data.mode === 'watch')) }}</div>
-            <time class="details-meta" :datetime="event.at">{{ formatDate(new Date(event.at)) }}</time>
+            <div class="details-meta">
+              <time :datetime="event.at">{{ formatDate(new Date(event.at)) }}</time>
+              <button v-if="event.url" type="button" class="link-button" @click="openEvent(event)">{{ t('details.open_github') }}</button>
+            </div>
           </li>
         </ol>
         <button v-if="data.events.length > eventLimit" type="button" class="repo-button" @click="eventLimit += pageSize">{{ t('details.more_events') }}</button>

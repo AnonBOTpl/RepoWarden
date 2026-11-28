@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { AlertTriangle, ChevronRight, GitBranch, GitCommitHorizontal, MoreHorizontal, Plus, RefreshCw } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { errorMessage, formatDate, formatRelative, t, type Message } from '../i18n'
+import { githubUrl, openExternal } from '../links'
 import { priorities, repositoryName, updateRepository, type RepoConfig, type UpdateMode } from '../repositories'
 import type { SyncActivity } from '../sync'
 import RepositoryDetails from './RepositoryDetails.vue'
@@ -75,6 +76,12 @@ function commitRelative(repoId: string) {
 function commitAbsolute(repoId: string) {
   const at = commitOf(repoId)?.at
   return at ? formatDate(new Date(at)) : ''
+}
+
+async function openCommit(repo: RepoConfig) {
+  const sha = commitOf(repo.id)?.sha
+  if (!sha) return
+  actionError.value = await openExternal(githubUrl(`${repo.owner}/${repo.repo}`, `commit/${sha}`))
 }
 
 function errorText(repoId: string) {
@@ -294,7 +301,12 @@ async function toggle(repo: RepoConfig) {
             </div>
             <p v-if="commitOf(repo.id)" class="repo-commit" :title="commitOf(repo.id)?.subject ?? t('repos.last_commit')">
               <GitCommitHorizontal :size="14" aria-hidden="true" />
-              <span class="repo-commit-subject">{{ commitOf(repo.id)?.subject || t('common.unavailable') }}</span>
+              <button
+                type="button"
+                class="repo-commit-subject link-button"
+                :aria-label="t('details.open_commit', { sha: commitOf(repo.id)?.sha.slice(0, 12) ?? '' })"
+                @click="openCommit(repo)"
+              >{{ commitOf(repo.id)?.subject || t('common.unavailable') }}</button>
               <time v-if="commitOf(repo.id)?.at" :datetime="commitOf(repo.id)?.at ?? undefined" :title="commitAbsolute(repo.id)">{{ commitRelative(repo.id) }}</time>
             </p>
             <div class="repo-checks">
@@ -384,7 +396,7 @@ async function toggle(repo: RepoConfig) {
 .repo-checks time { color: #d7e3f1; }
 .repo-commit { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .repo-commit svg { flex: none; align-self: center; color: var(--muted); }
-.repo-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--link); }
 .repo-commit time { flex: none; color: var(--muted); font-size: .85rem; }
 .repo-error { color: #f2d6a0; font-size: .85rem; }
 .repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: #f2d6a0; }
