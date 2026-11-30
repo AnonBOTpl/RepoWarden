@@ -163,3 +163,11 @@ Lokalny commit: `e4605a5`.
 - Sortowanie „Ostatni commit” używa teraz daty ostatniego commita, a `lastActivityAt` jest tylko fallbackiem — wcześniej etykieta nie zgadzała się z danymi.
 - Animacje: wiersze wchodzą łagodnie przy zmianie filtra (`TransitionGroup`), nowy wpis w dzienniku rozjaśnia się na 1,2 s, pigułki filtrów mają przejście koloru. Wszystko poza `prefers-reduced-motion`, gdzie pulsowanie wiersza zastępuje statyczne obramowanie.
 - Weryfikacja: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy), `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite). Zachowania w działającej aplikacji nie obserwowałem — ocena po stronie użytkownika.
+
+## 2026-11-30 — Instalator NSIS i dokumentacja wejściowa
+
+- Zbudowano instalator NSIS bez MSI: `npm run tauri -- build --bundles nsis` → `src-tauri/target/release/bundle/nsis/RepoWarden_0.1.0_x64-setup.exe` (4,09 MiB). `tauri.conf.json` nadal ma `targets: "all"`, więc pełny build nadal tworzy oba pakiety; brak MSI wynika z flagi CLI, nie ze zmiany konfiguracji.
+- Dodano `README.md` (angielski) i `README-pl.md` (polski) z wzajemnymi linkami. Opisują funkcje, wymagania (Windows, Git, opcjonalnie `gh`), instalację, tryby repozytorium, uwierzytelnianie, katalog `%APPDATA%\com.repowarden.app`, komendy deweloperskie, dokumentację projektu i ograniczenia (w tym brak podpisu instalatora).
+- `.gitignore` uzupełniono o `Thumbs.db` i `desktop.ini`; pozostałe wpisy (`node_modules`, `dist`, `src-tauri/target`, `config.json`, `state.json`, `events.json`, `*.log`) już pokrywały artefakty builda i dane lokalne.
+- `generated-icons` pozostaje potrzebne: `src/components/TitleBar.vue` importuje z niego `32x32.png` do paska tytułu. `src-tauri/icons` to kopia dla bundlera i zasobnika; oba katalogi mają po 3,5 MB. Ewentualne usunięcie duplikatu wymaga zmiany importu na `src-tauri/icons/32x32.png` i decyzji użytkownika.
+- Weryfikacja: build zakończony kodem 0, plik instalatora istnieje, w `bundle` nie ma żadnego `.msi`. Instalatora nie uruchamiałem, żeby nie zmieniać systemu.
