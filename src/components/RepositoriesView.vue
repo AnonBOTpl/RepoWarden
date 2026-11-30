@@ -23,6 +23,8 @@ const loadError = ref<Message | null>(null)
 const actionError = ref<Message | null>(null)
 const toggling = ref(false)
 const query = ref('')
+const stateFilter = ref<'all' | 'high' | 'enabled' | 'paused'>('all')
+const filters = ['all', 'high', 'enabled', 'paused'] as const
 const order = ref<'name' | 'priority' | 'activity'>('name')
 const page = ref(1)
 const details = shallowRef<RepoConfig | null>(null)
@@ -48,9 +50,15 @@ function compareActivity(a: RepoConfig, b: RepoConfig) {
 }
 
 const matching = computed(() => {
-  const filter = query.value.trim().toLowerCase()
+  const search = query.value.trim().toLowerCase()
   return (repositories.value ?? [])
-    .filter((repo) => repositoryName(repo).toLowerCase().includes(filter))
+    .filter((repo) => {
+      if (!repositoryName(repo).toLowerCase().includes(search)) return false
+      if (stateFilter.value === 'high') return repo.priority === 'high'
+      if (stateFilter.value === 'enabled') return repo.enabled
+      if (stateFilter.value === 'paused') return !repo.enabled
+      return true
+    })
     .sort((a, b) => {
       const rank = order.value === 'priority' ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
         : order.value === 'activity' ? compareActivity(a, b) : 0
@@ -60,9 +68,9 @@ const matching = computed(() => {
 const pageCount = computed(() => Math.max(1, Math.ceil(matching.value.length / pageSize)))
 const visible = computed(() => matching.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 
-watch([query, order], () => { page.value = 1 })
+watch([query, order, stateFilter], () => { page.value = 1 })
 watch(pageCount, (count) => { page.value = Math.min(page.value, count) })
-watch([query, order, page], () => closeMenu())
+watch([query, order, stateFilter, page], () => closeMenu())
 
 function commitOf(repoId: string) {
   return activity.value[repoId]?.lastCommit ?? null
@@ -243,13 +251,19 @@ async function toggle(repo: RepoConfig) {
 </script>
 
 <template>
-  <RepositoryDetails v-if="details" :repo-id="details.id" :repo-name="repositoryName(details)" @back="closeDetails" />
+  <RepositoryDetails
+    v-if="details"
+    :repository="details"
+    :syncing="props.syncing"
+    @back="closeDetails"
+    @sync="emit('sync', details)"
+  />
   <section v-show="!details" class="repos-view" aria-labelledby="repos-title">
     <header class="repos-header">
       <div>
         <div class="repos-heading">
           <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
-          <span v-if="repositories" class="repo-count" role="status">{{ matching.length }}</span>
+          <span v-if="repositories" class="repo-count" role="status" :aria-label="t('repos.matching', { count: matching.length })">{{ matching.length }}</span>
         </div>
         <p>{{ t('welcome.description') }}</p>
       </div>
@@ -276,6 +290,16 @@ async function toggle(repo: RepoConfig) {
           {{ t('repos.search') }}
           <input v-model="query" class="repo-input" type="search" />
         </label>
+        <div class="repo-filter" role="group" :aria-label="t('repos.filter')">
+          <button
+            v-for="value in filters"
+            :key="value"
+            type="button"
+            class="repo-pill"
+            :aria-pressed="stateFilter === value"
+            @click="stateFilter = value"
+          >{{ t(`repos.filter_${value}`) }}</button>
+        </div>
         <label>
           {{ t('repos.sort') }}
           <select v-model="order" class="repo-input">
@@ -400,6 +424,11 @@ async function toggle(repo: RepoConfig) {
   font-weight: 600;
 }
 .repo-controls { margin-top: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.repo-filter { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); }
+.repo-pill { padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .82rem; font-weight: 500; }
+.repo-pill:not(:disabled):hover { background: var(--surface-hover); color: #e6edf3; }
+.repo-pill[aria-pressed='true'] { background: var(--surface-hover); color: #e6edf3; }
+.repo-pill[aria-pressed='true']:not(:disabled):hover { background: #232c38; }
 .repo-controls label { display: grid; gap: 6px; min-width: 0; }
 .repo-controls label:first-child { flex: 1 1 200px; }
 .repo-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }

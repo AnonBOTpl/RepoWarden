@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { ExternalLink, RefreshCw } from 'lucide-vue-next'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { eventMessage, type PullStatus, type RepoDetails, type RepoEvent } from '../events'
 import { errorMessage, formatDate, formatNumber, t, type Message } from '../i18n'
-import { githubUrl, openExternal } from '../links'
+import { githubRepoUrl, githubUrl, openExternal } from '../links'
+import { repositoryName, type RepoConfig } from '../repositories'
 
-const props = defineProps<{ repoId: string; repoName: string }>()
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{ repository: RepoConfig; syncing: boolean }>()
+const emit = defineEmits<{ back: []; sync: [] }>()
+const repoId = computed(() => props.repository.id)
+const repoName = computed(() => repositoryName(props.repository))
 const data = shallowRef<RepoDetails>()
 const error = ref<Message>()
 const linkError = ref<Message>()
@@ -36,7 +40,7 @@ async function refresh() {
   const version = ++request
   error.value = undefined
   try {
-    const details = await invoke<RepoDetails>('get_repo_details', { repoId: props.repoId })
+    const details = await invoke<RepoDetails>('get_repo_details', { repoId: repoId.value })
     if (version === request) data.value = details
   } catch (reason) {
     if (version === request) error.value = errorMessage(reason, 'error.details_load')
@@ -47,7 +51,7 @@ onMounted(async () => {
   heading.value?.focus()
   try {
     const stop = await listen<{ repoId: string }>('app://repo-state-changed', ({ payload }) => {
-      if (payload.repoId === props.repoId) void refresh()
+      if (payload.repoId === repoId.value) void refresh()
     })
     if (disposed) stop()
     else unlisten = stop
@@ -67,8 +71,29 @@ onUnmounted(() => {
 <template>
   <section class="details-view" aria-labelledby="details-heading">
     <header>
-      <button type="button" class="repo-button" @click="emit('back')">{{ t('details.back') }}</button>
-      <h1 id="details-heading" ref="heading" tabindex="-1">{{ data?.repoName ?? props.repoName }}</h1>
+      <div class="details-heading">
+        <button type="button" class="repo-button" @click="emit('back')">{{ t('details.back') }}</button>
+        <div class="details-title-block">
+          <div class="details-title">
+            <h1 id="details-heading" ref="heading" tabindex="-1">{{ data?.repoName ?? repoName }}</h1>
+            <span class="status-badge" :data-tone="props.repository.priority">
+              {{ t('repos.priority_badge', { priority: t(`repos.priority_${props.repository.priority}`) }) }}
+            </span>
+            <span class="status-badge" :data-tone="props.repository.enabled ? 'enabled' : undefined">
+              {{ t(props.repository.enabled ? 'repos.enabled' : 'repos.disabled') }}
+            </span>
+          </div>
+          <p v-if="props.repository.localPath" class="details-path" :title="t('details.path')">{{ props.repository.localPath }}</p>
+        </div>
+      </div>
+      <div class="repo-inline-actions" role="group" :aria-label="t('details.actions')">
+        <button type="button" class="repo-button" :disabled="!props.repository.enabled || props.syncing" @click="emit('sync')">
+          <RefreshCw :size="16" aria-hidden="true" />{{ t('sync.repo') }}
+        </button>
+        <button type="button" class="repo-button" @click="openLink(githubRepoUrl(repoName))">
+          <ExternalLink :size="16" aria-hidden="true" />{{ t('details.open_github') }}
+        </button>
+      </div>
     </header>
     <div v-if="error" class="repo-inline-actions">
       <p class="dialog-error" role="alert">{{ t(error) }}</p>
@@ -145,6 +170,12 @@ onUnmounted(() => {
 <style scoped>
 .details-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; overflow-wrap: anywhere; }
 .details-view header, .details-meta, .pull-filter { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.details-view header { justify-content: space-between; align-items: flex-start; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.details-heading { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.details-title-block { min-width: 0; }
+.details-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.details-title h1 { font-size: 21px; overflow-wrap: anywhere; }
+.details-path { margin: 4px 0 0; color: var(--muted); font-family: 'Cascadia Mono', Consolas, monospace; font-size: .82rem; overflow-wrap: anywhere; }
 .details-panel { margin: 16px 0; padding: clamp(14px, 2vw, 22px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .pull-filter { margin-bottom: 8px; }
 .pull-filter select { max-width: 100%; }

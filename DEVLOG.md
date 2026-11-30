@@ -136,3 +136,11 @@ Lokalny commit: `e4605a5`.
 - Nie dodawano Tailwinda ani nowych funkcji. Świadomie pominięto pigułki filtrów, pasek akcji w szczegółach i przestawienie modala — czekają na decyzję po ocenie wyglądu.
 - Ustalenie dotyczące zachowania: `sync_now` z `repoId` zawęża listę do jednego repozytorium (`run_now` → `repos = vec![repo]`), więc przycisk w wierszu synchronizuje tylko to repo. Blokowanie pozostałych przycisków to wyłącznie globalna flaga `syncPending` w `App.vue`, nie zachowanie backendu.
 - Weryfikacja: `cargo check` oraz `npm run tauri -- build --debug --no-bundle` z `test:i18n`, `vue-tsc` i Vite. Wyglądu nie oglądałem w uruchomionej aplikacji — ocena wzrokowa po stronie użytkownika.
+
+## 2026-11-30 — Filtry stanu listy i pasek akcji w szczegółach
+
+- Nad listą repozytoriów doszły pigułki filtrów „Wszystkie / Wysoki priorytet / Włączone / Wstrzymane” (grupa ARIA, `aria-pressed`), filtrujące po istniejących polach `priority` i `enabled`. Licznik przy tytule pokazuje teraz liczbę pasujących pozycji i ma opis `repos.matching` dla czytników ekranu.
+- Widok szczegółów ma nagłówek jak w mockupie: powrót, nazwa repozytorium, badge priorytetu i stanu, ścieżka lokalna w foncie monospace oraz po prawej akcje „Synchronizuj” i „Otwórz na GitHubie”. Synchronizacja wysyła `sync` do `RepositoriesView`, które przekazuje je dalej do `App.vue` — ten sam łańcuch, którego używa wiersz listy, więc backend nie wymagał zmian.
+- `RepositoryDetails` przyjmuje teraz cały obiekt `RepoConfig` (`repository`) zamiast `repoId`/`repoName`, więc priorytet, stan i ścieżka są dostępne bez rozszerzania `get_repo_details`.
+- Nowe klucze i18n w PL i EN: `repos.matching`, `repos.filter`, `repos.filter_all|high|enabled|paused`, `details.actions`, `details.path`. Przeszedł `test:i18n`.
+- Weryfikacja: `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite, Rust). Wyglądu i kliknięć nie sprawdzałem w działającej aplikacji — ocena po stronie użytkownika.
