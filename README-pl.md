@@ -38,6 +38,18 @@ Instalator nie jest podpisany certyfikatem, więc Windows SmartScreen może popr
 
 Po pierwszym starcie dodaj repozytorium przez adres GitHub lub zapis `owner/repo`, wybierz folder lokalny i gałęzie do śledzenia. W tym samym formularzu ustawisz priorytet, tryb aktualizacji lokalnej i filtry powiadomień dla repozytorium.
 
+## Pierwsze uruchomienie
+
+1. Uruchom RepoWarden. Okno pojawia się po przygotowaniu backendu; później zamknięcie okna chowa aplikację w zasobniku (zależnie od wybranego zachowania).
+2. Kliknij **Dodaj repozytorium** i wklej `https://github.com/właściciel/repo` albo samo `właściciel/repo`.
+3. Wybierz tryb na górze formularza: **Klonuj na dysk** (domyślnie) lub **Tylko obserwuj** — drugi nie zapisuje plików.
+4. Wskaż folder lokalny. Przy folderze nadrzędnym klon trafia do podfolderu o nazwie repozytorium; przy dokładnym folderze istniejący klon jest akceptowany tylko wtedy, gdy jego `origin` pasuje do adresu.
+5. Wybierz gałęzie (wszystkie lub listę) oraz opcjonalnie priorytet, tryb aktualizacji lokalnej, klon częściowy i filtry powiadomień.
+6. Zapisz. Nowy klon powstaje w tle i można go anulować z okna; istniejący klon jest podpinany po walidacji.
+7. Pierwsza udana synchronizacja zapisuje tylko stan początkowy — nie wysyła powiadomień o commitach, które już były.
+
+Gdy repozytorium wymaga uwagi, wiersz pokazuje ostatni commit, czas ostatniego i następnego sprawdzenia oraz powód ostatniego błędu. Pełna historia zostaje w dzienniku synchronizacji na dole.
+
 ## Jak to działa
 
 1. Zmiany są wykrywane na podstawie zdalnych referencji Git — jedno wywołanie `ls-remote` obejmuje wszystkie gałęzie.
@@ -54,6 +66,15 @@ Po pierwszym starcie dodaj repozytorium przez adres GitHub lub zapis `owner/repo
 | `watch` (zaawansowany) | Bez lokalnej kopii — tylko wykrywanie zmian i powiadomienia. |
 
 Tryb `watch` jest dostępny w formularzu repozytorium i nigdy nie jest domyślny. Gałęzie zdalne są śledzone jako `origin/*`; RepoWarden nigdy nie tworzy ani nie przełącza lokalnych gałęzi.
+
+## Harmonogram
+
+- Każdy priorytet (wysoki, zwykły, niski) ma własny interwał ustawiany w **Ustawieniach** w minutach (minimum jedna minuta).
+- Jednocześnie sprawdzanych jest od 1 do 6 repozytoriów, zależnie od limitu równoległości.
+- Błędy powodują backoff, a powtarzające się błędy sieci przełączają globalny status na `offline`; aplikacja sama sprawdza połączenie i wznawia pracę.
+- Po osiągnięciu limitu API GitHub pasek tytułu pokazuje `rate_limited` z czasem odnowienia, a sprawdzanie PR wznawia się później.
+- Powiadomienia z jednego cyklu są łączone w jedno powiadomienie systemowe; okno zbierania (0–600 s) decyduje, jak długo zbierane są zdarzenia. Pełna lista zawsze trafia do dziennika i historii zdarzeń.
+- Ręczna synchronizacja ignoruje harmonogram i wstrzymanie repozytorium, ale respektuje limit równoległości.
 
 ## Uwierzytelnianie GitHub
 
@@ -81,9 +102,42 @@ Wszystko, co RepoWarden zapisuje, znajduje się w katalogu konfiguracji aplikacj
 
 Pliki ustawień i stanu są zapisywane atomowo, a uszkodzony plik jest odkładany, nie nadpisywany. Lokalne klony leżą tam, gdzie je wskazałeś.
 
+## Prywatność i bezpieczeństwo
+
+- RepoWarden nigdy nie zapisuje niczego na GitHubie: wywołania REST to `GET`/`HEAD`, a transport Git jest tylko do odczytu (bez `push`).
+- Tokeny są czytane z `gh` albo przechowywane w **Menedżerze poświadczeń Windows**; nie pojawiają się w `config.json`, `state.json`, logach, komunikatach błędów ani powiadomieniach.
+- Lokalne klony są aktualizowane wyłącznie czystym fast-forwardem (`ff-safe`) albo pobieraniem (`fetch-only`). Katalogi z niezapisanymi zmianami, trwającymi operacjami i rozbieżną historią są pomijane, a nie modyfikowane.
+- Usunięcie repozytorium kasuje pliki tylko dla klonów utworzonych przez aplikację i tylko po potwierdzeniu.
+- Linki zewnętrzne są walidowane w Rustcie i ograniczone do `https://github.com`.
+
+## Rozwiązywanie problemów
+
+| Objaw | Co zrobić |
+|---|---|
+| „Nie znaleziono programu Git” | Zainstaluj Git for Windows, upewnij się, że `git` jest w `PATH`, i uruchom RepoWarden ponownie. |
+| „Śledzenie PR wstrzymane: brak tokena GitHub” | Zaloguj się przez `gh` albo wklej Personal Access Token w Ustawieniach. Śledzenie gałęzi działa bez tokena. |
+| „Folder nie jest pusty i nie zawiera pasującego repozytorium Git” | Wybierz pusty folder albo wskaż istniejący klon, którego `origin` pasuje do repozytorium. |
+| „Repozytorium jest niedostępne lub zostało usunięte” | Sprawdź adres i uprawnienia, a potem uruchom ręczną synchronizację. |
+| Status `offline` | Aplikacja sprawdza połączenie co 30 sekund i wznawia pracę sama. |
+| Status `rate_limited` | Poczekaj do czasu odnowienia limitu z podpowiedzi; sprawdzanie PR wznawia się później. |
+| SmartScreen blokuje instalator | Build nie jest podpisany: wybierz **Więcej informacji → Uruchom mimo to** albo zbuduj aplikację samodzielnie. |
+| Okno znika po zamknięciu | Zostało ukryte w zasobniku. Użyj menu zasobnika, żeby je otworzyć lub zakończyć aplikację; zachowanie zmienisz w Ustawieniach. |
+| Drugie uruchomienie nic nie robi | Działa tylko jedna instancja; istniejące okno jest wysuwane na wierzch. |
+
 ## Budowanie ze źródeł
 
 Wymagania: Node.js `^20.19` lub `>=22.12` (wymóg Vite 7), Rust stable z toolchainem MSVC oraz Git for Windows.
+
+Układ projektu:
+
+```
+src/               frontend Vue 3 (komponenty, i18n, motyw)
+src-tauri/src/     backend Rusta: komendy Tauri, synchronizacja, harmonogram, GitHub
+src-tauri/icons/   ikony wspólne dla paska tytułu, zasobnika i instalatora
+locales/           katalogi tłumaczeń pl.json i en.json
+docs/              dodatkowa dokumentacja (dodawanie języka)
+PLAN.md SPEC.md DEVLOG.md AGENTS.md
+```
 
 ```bash
 npm ci

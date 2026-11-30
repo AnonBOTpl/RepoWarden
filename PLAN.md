@@ -14,7 +14,7 @@ Aplikacja nigdy nie wykonuje akcji zapisujących na GitHubie (brak star, watch, 
 
 ## 2. Kluczowe zasady projektowe (obowiązują w całym projekcie)
 
-1. **Klonowanie na dysk jest trybem głównym i domyślnym.** Każde nowo dodane repozytorium domyślnie jest klonowane na dysk i aktualizowane lokalnie. Tryb `watch` (bez kopii na dysku) jest tylko opcją dodatkową, ukrytą w ustawieniach zaawansowanych repozytorium i nigdy nie jest wybrany domyślnie.
+1. **Klonowanie na dysk jest trybem głównym i domyślnym.** Każde nowo dodane repozytorium domyślnie jest klonowane na dysk i aktualizowane lokalnie. Tryb `watch` (bez kopii na dysku) jest tylko opcją dodatkową, dostępną jako przełącznik w formularzu repozytorium, i nigdy nie jest wybrany domyślnie.
 2. **Git przed API.** Zmiany gałęzi i commitów wykrywaj przez `git ls-remote` / `git fetch` (nie zużywa limitu REST API, obejmuje wszystkie gałęzie jednym wywołaniem). GitHub REST API służy tylko do Pull Requestów oraz (tylko w opcjonalnym trybie `watch`) do `compare`.
 3. **Bezpieczna aktualizacja lokalna.** Domyślnie `ff-safe`: aplikacja przesuwa lokalne gałęzie tylko wtedy, gdy jest to czysty fast-forward i nie narusza pracy użytkownika. Nie dotyka zmian w katalogu roboczym, nie tworzy lokalnych gałęzi, nie przełącza gałęzi, nie robi `reset`/`clean`/`stash`/`pull`. Alternatywa: `fetch-only` (tylko pobieranie). Szczegóły w `SPEC.md` §5.
 4. **Pierwsza synchronizacja repozytorium to baseline.** Zapisuje stan bez generowania powiadomień.
@@ -35,7 +35,7 @@ Aplikacja nigdy nie wykonuje akcji zapisujących na GitHubie (brak star, watch, 
 
 ## 4. Zasoby projektu
 
-W katalogu głównym jest gotowy folder `generated-icons` (m.in. `32x32.png`, `64x64.png`, `128x128.png`, `128x128@2x.png`, `icon.ico`, `icon.icns`, `icon.png`, kafelki `Square*Logo.png`, podfoldery `android` i `ios`). Należy go podpiąć pod Tauri 2 (`src-tauri/icons`, `tauri.conf.json`) i użyć jako ikony okna oraz zasobnika.
+Ikony (m.in. `32x32.png`, `64x64.png`, `128x128.png`, `128x128@2x.png`, `icon.ico`, `icon.icns`, `icon.png`, kafelki `Square*Logo.png`) leżą w `src-tauri/icons` i są podpięte pod Tauri 2 (`tauri.conf.json`, `bundle.icon`). Ten sam zestaw służy jako ikona okna (`src/components/TitleBar.vue` importuje `32x32.png`) oraz zasobnika (`app.default_window_icon()`); nie utrzymujemy drugiej kopii w katalogu głównym.
 
 Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md` (repozytoria testowe: `xcl-dev/xcl`, `Marvisak/VIctory`, `fxceless/victory-fork`, wszystkie w domyślnym trybie klonowania).
 
@@ -68,7 +68,7 @@ Plik `repos.example.json` zawiera przykładową konfigurację zgodną z `SPEC.md
 - **Dodawanie:** URL (`https://github.com/owner/repo`) lub `owner/repo` + wybór folderu na dysku. Przy nowym klonie wybór folderu nadrzędnego proponuje podfolder o nazwie repozytorium. Można też wskazać dokładny folder, np. do podpięcia istniejącego klonu. Opcjonalny folder bazowy w ustawieniach automatycznie proponuje ścieżkę tylko dla nowych klonów. W wersji 1 obsługiwany jest tylko `github.com`.
 - **Tryb pracy repozytorium (`mode`):**
   - **`clone` (domyślny, główna funkcja):** lokalna kopia na dysku. Klon, jeśli folder nie istnieje lub jest pusty; podpięcie istniejącego repozytorium po weryfikacji `origin`. Opcja `partialClone` (klon bez blobów, oszczędza dysk przy dużej liczbie repozytoriów).
-  - `watch` (opcjonalny, zaawansowany): bez lokalnej kopii, tylko wykrywanie zmian i powiadomienia. Dostępny wyłącznie w sekcji „Zaawansowane” formularza repozytorium; formularz zawsze startuje z `clone`.
+  - `watch` (opcjonalny, zaawansowany): bez lokalnej kopii, tylko wykrywanie zmian i powiadomienia. Dostępny na górze formularza repozytorium jako przełącznik trybu; formularz zawsze startuje z `clone`.
 - **Gałęzie:** jedna, wiele wybranych lub „wszystkie”. „Wszystkie” oznacza śledzenie i pobieranie wszystkich gałęzi zdalnych (dostępnych lokalnie jako `origin/*`) i **nigdy** nie tworzy automatycznie lokalnych gałęzi ani ich nie przełącza.
 - **Aktualizacja lokalna (`updateMode`):** `ff-safe` (domyślnie) lub `fetch-only`.
 - **Priorytet** (`high` / `normal` / `low`), wyciszenie, filtry powiadomień, opcja `trackPullRequests`.
@@ -87,7 +87,7 @@ Po każdym etapie: wpis w `DEVLOG.md` i lokalny commit (zgodnie z `AGENTS.md`). 
 ### Etap 1: Szkielet aplikacji, ikony, okno i tray
 - Inicjalizacja Tauri 2 + Vue 3 + TypeScript, instalacja `lucide-vue-next` i `@vueuse/motion`.
 - Rejestracja wtyczek: notification, dialog, single-instance, autostart.
-- Ikony z `./generated-icons` (okno i tray). Ciemny motyw bazowy, własny pasek tytułu.
+- Ikony z `src-tauri/icons` (okno i tray). Ciemny motyw bazowy, własny pasek tytułu.
 - Zasobnik systemowy i modal zamykania okna (tray vs wyjście, zapamiętanie wyboru).
 - Warstwa trwałości: odczyt/zapis `config.json` (zapis atomowy, obsługa uszkodzonego pliku; patrz `SPEC.md` §7).
 - **Kryteria ukończenia:** apka startuje, ma własny pasek tytułu, ikonę w tray, działa modal zamykania, druga instancja się nie uruchamia, konfiguracja zapisuje się i odczytuje.
@@ -104,10 +104,10 @@ Po każdym etapie: wpis w `DEVLOG.md` i lokalny commit (zgodnie z `AGENTS.md`). 
 - **Kryteria ukończenia:** wszystkie teksty Etapów 1–2 działają po polsku i angielsku, w tym zasobnik i powiadomienia; język zmienia się bez restartu, a tryb automatyczny wybiera język systemu; tymczasowy trzeci język pojawia się na liście po dodaniu katalogu i co najwyżej jednej linii rejestracji, po czym zostaje usunięty; test spójności wykrywa celowy brak klucza i sprawdza nadmiarowe klucze oraz parametry; istnieje instrukcja dodawania języka.
 
 ### Etap 3: Dodawanie i edycja repozytoriów (klonowanie)
-- Formularz dodawania/edycji: URL lub `owner/repo`, wybór folderu (dialog), wybór gałęzi (lista z `ls-remote`: jedna / wiele / wszystkie), `updateMode`, `partialClone`, priorytet, filtry powiadomień. Tryb domyślny to `clone`; opcja `watch` tylko w sekcji „Zaawansowane”.
+- Formularz dodawania/edycji: URL lub `owner/repo`, wybór folderu (dialog), wybór gałęzi (lista z `ls-remote`: jedna / wiele / wszystkie), `updateMode`, `partialClone`, priorytet, filtry powiadomień. Tryb domyślny to `clone`; opcja `watch` jako przełącznik na górze formularza.
 - Walidacja ścieżki (pusty / istniejące repo z pasującym `origin` / inne repo / niepusty folder bez `.git`), klonowanie w tle z możliwością anulowania.
 - Lista repozytoriów (filtr, sortowanie, wydajna przy setkach pozycji), edycja, włączanie/wyłączanie, usuwanie.
-- **Kryteria ukończenia:** można dodać repozytoria z `repos.example.json` (klonowane na dysk, w tym jedno z wszystkimi gałęziami), lista działa płynnie, usuwanie nie kasuje cudzych katalogów, `watch` jest dostępny tylko w sekcji zaawansowanej i nie jest domyślny; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
+- **Kryteria ukończenia:** można dodać repozytoria z `repos.example.json` (klonowane na dysk, w tym jedno z wszystkimi gałęziami), lista działa płynnie, usuwanie nie kasuje cudzych katalogów, `watch` jest dostępny jako przełącznik trybu i nie jest domyślny; wszystkie teksty widoczne dla użytkownika przechodzą przez i18n.
 
 ### Etap 4a: Silnik git: aktualizacja lokalna, stan i baseline
 - Cykl dla trybu `clone`: wykrywanie zmian przez `git ls-remote --heads`, pobieranie przez `git fetch`, aktualizacja lokalna wg `updateMode` (`ff-safe` / `fetch-only`), obsługa jednej / wielu / wszystkich gałęzi.

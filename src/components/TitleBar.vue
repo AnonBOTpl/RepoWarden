@@ -2,7 +2,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Minus, Settings, Square, X } from 'lucide-vue-next'
 import { ref } from 'vue'
-import appIcon from '../../generated-icons/32x32.png'
+import appIcon from '../../src-tauri/icons/32x32.png'
 import type { GlobalStatus } from '../settings'
 import { formatDate, t, type Message } from '../i18n'
 

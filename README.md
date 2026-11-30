@@ -38,6 +38,18 @@ The installer is not code-signed, so Windows SmartScreen may ask for confirmatio
 
 After the first start, add a repository with a GitHub URL or `owner/repo`, choose a local folder and the branches to track. Within the same form you can set the priority, the local update mode and per-repository notification filters.
 
+## First run
+
+1. Start RepoWarden. The window appears once the backend is ready; after that, closing it hides the app in the tray (depending on the close behaviour you choose).
+2. Click **Add repository** and paste `https://github.com/owner/repo` or just `owner/repo`.
+3. Pick the repository mode at the top of the form: **Clone to disk** (default) or **Watch only** — the second one never stores files.
+4. Choose the local folder. With a parent folder, the clone goes into a subfolder named after the repository; with an exact folder, an existing clone is accepted only when its `origin` matches the address.
+5. Choose the branches (all, or a selected list) and, optionally, a priority, the local update mode, a partial clone and notification filters.
+6. Save. A new clone is created in the background and can be cancelled from the dialog; an existing clone is attached after validation.
+7. The first successful sync only records a baseline — no notifications are sent for commits that already exist.
+
+When a repository needs attention, its row shows the last commit, the last and next check time, and the reason of the last failure. The sync log at the bottom keeps the full history.
+
 ## How it works
 
 1. Changes are detected from the remote Git refs — one `ls-remote` call covers every branch.
@@ -54,6 +66,15 @@ After the first start, add a repository with a GitHub URL or `owner/repo`, choos
 | `watch` (advanced) | No local copy — only change detection and notifications. |
 
 `watch` is available in the repository form and is never selected by default. Remote branches are tracked as `origin/*`; RepoWarden never creates or switches local branches for you.
+
+## Scheduling
+
+- Each priority (high, normal, low) has its own interval, configured in **Settings** in minutes (minimum one minute).
+- At most 1–6 repositories are checked at the same time, depending on the concurrency limit.
+- Failures back off automatically, and repeated network errors switch the global status to `offline`; the app probes the connection and resumes on its own.
+- When the GitHub API limit is reached, the title bar shows `rate_limited` with the reset time and PR checks resume afterwards.
+- Notifications from one cycle are merged into a single system notification; the batching window (0–600 s) controls how long events are collected. The full list always goes to the log and the event history.
+- A manual sync ignores the schedule and the repository pause, but obeys the concurrency limit.
 
 ## GitHub authentication
 
@@ -81,9 +102,42 @@ Everything RepoWarden stores lives in its app config directory:
 
 The settings and state files are written atomically, and a damaged file is kept aside instead of being overwritten. Local clones are stored wherever you decided to put them.
 
+## Privacy and security
+
+- RepoWarden never writes to GitHub: REST calls are `GET`/`HEAD`, and Git transport is read-only (no `push`).
+- Tokens are read from `gh` or stored in **Windows Credential Manager**; they never appear in `config.json`, `state.json`, the logs, error messages or notifications.
+- Local clones are updated only with a clean fast-forward (`ff-safe`) or a fetch (`fetch-only`). Dirty worktrees, running operations and diverged histories are skipped instead of being touched.
+- Removing a repository deletes files only for clones the app created, and only after confirmation.
+- External links are validated in Rust and limited to `https://github.com`.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| “Git was not found” | Install Git for Windows, make sure `git` is in `PATH`, restart RepoWarden. |
+| “PR tracking paused: no GitHub token” | Sign in with `gh`, or paste a Personal Access Token in Settings. Branch tracking still works without it. |
+| “The folder is not empty and does not contain a matching Git repository” | Pick an empty folder, or point to an existing clone whose `origin` matches the repository. |
+| “The repository is unavailable or was deleted” | Check the address and your permissions, then run a manual sync to resume checks. |
+| Status shows `offline` | The app probes the connection every 30 seconds and resumes automatically. |
+| Status shows `rate_limited` | Wait for the reset time shown in the tooltip; PR checks resume afterwards. |
+| SmartScreen blocks the installer | The build is unsigned: choose **More info → Run anyway**, or build it yourself. |
+| The window disappears when closed | It was hidden in the tray. Use the tray menu to open it or quit the app; you can change this in Settings. |
+| Starting the app twice does nothing | Only one instance runs; the existing window is brought to the front. |
+
 ## Building from source
 
 Requirements: Node.js `^20.19` or `>=22.12` (required by Vite 7), Rust stable with the MSVC toolchain, and Git for Windows.
+
+Project layout:
+
+```
+src/               Vue 3 frontend (components, i18n, theme)
+src-tauri/src/     Rust backend: Tauri commands, sync, scheduler, GitHub auth
+src-tauri/icons/   app icons shared by the title bar, tray and installer
+locales/           pl.json and en.json message catalogs
+docs/              additional documentation (adding a language)
+PLAN.md SPEC.md DEVLOG.md AGENTS.md
+```
 
 ```bash
 npm ci

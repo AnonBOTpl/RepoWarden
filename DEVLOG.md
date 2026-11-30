@@ -171,3 +171,10 @@ Lokalny commit: `e4605a5`.
 - `.gitignore` uzupełniono o `Thumbs.db` i `desktop.ini`; pozostałe wpisy (`node_modules`, `dist`, `src-tauri/target`, `config.json`, `state.json`, `events.json`, `*.log`) już pokrywały artefakty builda i dane lokalne.
 - `generated-icons` pozostaje potrzebne: `src/components/TitleBar.vue` importuje z niego `32x32.png` do paska tytułu. `src-tauri/icons` to kopia dla bundlera i zasobnika; oba katalogi mają po 3,5 MB. Ewentualne usunięcie duplikatu wymaga zmiany importu na `src-tauri/icons/32x32.png` i decyzji użytkownika.
 - Weryfikacja: build zakończony kodem 0, plik instalatora istnieje, w `bundle` nie ma żadnego `.msi`. Instalatora nie uruchamiałem, żeby nie zmieniać systemu.
+
+## 2026-11-30 — Jedno źródło ikon, tylko NSIS i rozszerzone README
+
+- Usunięto katalog `generated-icons`; `TitleBar.vue` importuje teraz `src-tauri/icons/32x32.png`, więc ikona okna, zasobnika i instalatora pochodzi z jednego miejsca. `PLAN.md` i `SPEC.md` opisują nowy układ.
+- `bundle.targets` ustawiono na `["nsis"]` — zwykły `npm run tauri -- build` nie tworzy już MSI.
+- README (PL i EN) rozszerzono o pierwsze uruchomienie, harmonogram, prywatność i bezpieczeństwo, tabelę rozwiązywania problemów oraz układ projektu. Zrzuty ekranu nie weszły do repo — zawierały nazwy prywatnych repozytoriów.
+- Weryfikacja: `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite) po usunięciu katalogu ikon.

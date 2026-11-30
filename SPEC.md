@@ -18,7 +18,7 @@ Dokument precyzuje kontrakty danych, komendy Tauri v2, zdarzenia i reguły dzia�
 - `notification:default`, `dialog:default`, uprawnienia autostartu zgodnie z dokumentacją wtyczki.
 
 ### 1.3. Ikony
-Skopiuj `./generated-icons` do `src-tauri/icons` i skonfiguruj `bundle.icon` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`). Tray (`TrayIconBuilder`) używa `app.default_window_icon()`.
+Ikony leżą w `src-tauri/icons` i są skonfigurowane w `bundle.icon` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`). Tray (`TrayIconBuilder`) używa `app.default_window_icon()`, a pasek tytułu importuje `src-tauri/icons/32x32.png`; repo nie utrzymuje drugiej kopii ikon.
 
 ---
 
@@ -166,7 +166,7 @@ Pobieranie jawnie ogranicza zapis referencji do `refs/remotes/origin/*` i nie dz
 - `deleteFiles == true` dozwolone tylko gdy `managedByApp == true`, ścieżka jest absolutna, nie jest korzeniem dysku ani katalogiem domowym, zawiera repozytorium Git z pasującym `origin`, a użytkownik potwierdził w UI. Backend dodatkowo sprawdza znacznik utworzenia klonu z identyfikatorem repozytorium, ścieżką i tożsamością katalogu oraz odrzuca dowiązania w ścieżce. Na Windows po odłączeniu checkoutu i zapisie konfiguracji ponownie zweryfikuj znacznik. Trzymaj otwarte uchwyty zweryfikowanego katalogu i jego rodziców, usuwaj wpisy przez uchwyty i nie podążaj za dowiązaniami. Atrybut „tylko do odczytu” zdejmuj tylko w `.git` i tylko z plików bez dodatkowych twardych dowiązań. Jeśli system plików odmówi, nie ponawiaj przez ścieżkę: zwróć `error.repo_delete_incomplete` z miejscem pozostałych plików.
 
 ### 5.6. Tryb opcjonalny `watch` (bez kopii na dysku)
-Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna tylko w sekcji „Zaawansowane” formularza repozytorium (formularz zawsze startuje z `clone`).
+Dodatkowa opcja, **nigdy** nie ustawiana domyślnie. W UI dostępna jako przełącznik trybu na górze formularza repozytorium (formularz zawsze startuje z `clone`).
 - `localPath = null`, `managedByApp = false`; nic nie jest klonowane ani pobierane na dysk. `updateMode` i `partialClone` nie mają znaczenia.
 - Wykrywanie zmian: `git ls-remote --heads <url>` i porównanie z `state.remoteHeads` (jak w 5.3.1–5.3.2).
 - Szczegóły zmian: `compare` API (4.3); `status == "diverged"` / `"behind"` → `force_pushed`. Jeśli brak tokena, śledzenie PR jest wyłączone, API ma blokadę lub nie zwróciło porównania, zapisz zmianę SHA bez szczegółów. Repozytorium `watch` nie tworzy checkoutu; zdalne SHA i dane PR trafiają do wspólnego `state.json`.
