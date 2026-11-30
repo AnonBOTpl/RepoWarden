@@ -247,12 +247,15 @@ async function toggle(repo: RepoConfig) {
   <section v-show="!details" class="repos-view" aria-labelledby="repos-title">
     <header class="repos-header">
       <div>
-        <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
+        <div class="repos-heading">
+          <h1 id="repos-title" ref="title" tabindex="-1">{{ t('welcome.title') }}</h1>
+          <span v-if="repositories" class="repo-count" role="status">{{ matching.length }}</span>
+        </div>
         <p>{{ t('welcome.description') }}</p>
       </div>
       <div class="repo-inline-actions">
         <button type="button" class="repo-button" :disabled="!hasSyncTargets || toggling || props.syncing" @click="emit('sync', null)">
-          <RefreshCw :size="16" aria-hidden="true" />{{ t('sync.all') }}
+          <RefreshCw :size="16" :class="{ 'sync-spin': props.syncing }" aria-hidden="true" />{{ t('sync.all') }}
         </button>
         <button type="button" class="repo-button repo-primary" :disabled="!repositories || toggling" @click="modal = { kind: 'editor', repo: null }">
           <Plus :size="18" aria-hidden="true" />{{ t('repos.add') }}
@@ -299,13 +302,6 @@ async function toggle(repo: RepoConfig) {
               </button>
             </h2>
             <p class="repo-path">{{ repo.localPath ?? t('repos.mode_watch') }}</p>
-            <div class="repo-badges">
-              <span class="status-badge" :data-tone="repo.priority">{{ t('repos.priority_badge', { priority: t(`repos.priority_${repo.priority}`) }) }}</span>
-              <span v-if="!repo.enabled" class="status-badge">{{ t('repos.disabled') }}</span>
-              <span v-else-if="activity[repo.id]?.pauseReason" class="status-badge" data-tone="closed">{{ t(`repos.pause_${activity[repo.id].pauseReason}`) }}</span>
-              <span v-else-if="activity[repo.id]?.lastAttemptFailed" class="status-badge" data-tone="closed">{{ t('repos.check_failed') }}</span>
-              <span v-else class="status-badge" data-tone="enabled">{{ t('repos.enabled') }}</span>
-            </div>
             <p v-if="commitOf(repo.id)" class="repo-commit" :title="commitOf(repo.id)?.subject ?? t('repos.last_commit')">
               <GitCommitHorizontal :size="14" aria-hidden="true" />
               <button
@@ -316,15 +312,24 @@ async function toggle(repo: RepoConfig) {
               >{{ commitOf(repo.id)?.subject || t('common.unavailable') }}</button>
               <time v-if="commitOf(repo.id)?.at" :datetime="commitOf(repo.id)?.at ?? undefined" :title="commitAbsolute(repo.id)">{{ commitRelative(repo.id) }}</time>
             </p>
-            <div class="repo-checks">
-              <span>{{ t('repos.last_check') }}:
-                <time v-if="activity[repo.id]?.lastCheckedAt" :datetime="activity[repo.id].lastCheckedAt ?? undefined" :title="timeTitle(activity[repo.id]?.lastCheckedAt)">{{ timeText(activity[repo.id]?.lastCheckedAt, 'repos.not_checked') }}</time>
-                <template v-else>{{ t('repos.not_checked') }}</template>
-              </span>
-              <span v-if="repo.enabled && !activity[repo.id]?.pauseReason">{{ t('repos.next_check') }}:
-                <time v-if="activity[repo.id]?.nextCheckAt" :datetime="activity[repo.id].nextCheckAt ?? undefined" :title="timeTitle(activity[repo.id]?.nextCheckAt)">{{ timeText(activity[repo.id]?.nextCheckAt, 'repos.awaiting_check') }}</time>
-                <template v-else>{{ t('repos.awaiting_check') }}</template>
-              </span>
+            <div class="repo-meta">
+              <div class="repo-badges">
+                <span class="status-badge" :data-tone="repo.priority">{{ t('repos.priority_badge', { priority: t(`repos.priority_${repo.priority}`) }) }}</span>
+                <span v-if="!repo.enabled" class="status-badge">{{ t('repos.disabled') }}</span>
+                <span v-else-if="activity[repo.id]?.pauseReason" class="status-badge" data-tone="closed">{{ t(`repos.pause_${activity[repo.id].pauseReason}`) }}</span>
+                <span v-else-if="activity[repo.id]?.lastAttemptFailed" class="status-badge" data-tone="closed">{{ t('repos.check_failed') }}</span>
+                <span v-else class="status-badge" data-tone="enabled">{{ t('repos.enabled') }}</span>
+              </div>
+              <div class="repo-checks">
+                <span>{{ t('repos.last_check') }}:
+                  <time v-if="activity[repo.id]?.lastCheckedAt" :datetime="activity[repo.id].lastCheckedAt ?? undefined" :title="timeTitle(activity[repo.id]?.lastCheckedAt)">{{ timeText(activity[repo.id]?.lastCheckedAt, 'repos.not_checked') }}</time>
+                  <template v-else>{{ t('repos.not_checked') }}</template>
+                </span>
+                <span v-if="repo.enabled && !activity[repo.id]?.pauseReason">{{ t('repos.next_check') }}:
+                  <time v-if="activity[repo.id]?.nextCheckAt" :datetime="activity[repo.id].nextCheckAt ?? undefined" :title="timeTitle(activity[repo.id]?.nextCheckAt)">{{ timeText(activity[repo.id]?.nextCheckAt, 'repos.awaiting_check') }}</time>
+                  <template v-else>{{ t('repos.awaiting_check') }}</template>
+                </span>
+              </div>
             </div>
             <p v-if="errorText(repo.id)" class="repo-error">{{ errorText(repo.id) }}</p>
             <p v-if="repo.enabled && repo.trackPullRequests && (activity[repo.id]?.pullsWithoutToken || activity[repo.id]?.pullsPaused)" class="repo-pr-warning">
@@ -384,14 +389,24 @@ async function toggle(repo: RepoConfig) {
 .repos-header, .repo-row, .repo-controls, .repo-pagination { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .repos-header, .repo-row { justify-content: space-between; }
 .repos-header p { max-width: 54ch; margin-top: 6px; }
-.repo-controls { margin-top: 24px; }
+.repos-heading { display: flex; align-items: center; gap: 10px; }
+.repo-count {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.repo-controls { margin-top: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .repo-controls label { display: grid; gap: 6px; min-width: 0; }
 .repo-controls label:first-child { flex: 1 1 200px; }
 .repo-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
-.repo-row, .repos-empty { padding: 14px clamp(12px, 2vw, 20px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.repo-row, .repos-empty { padding: 16px clamp(14px, 2vw, 20px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .repo-row { align-items: flex-start; }
-.repo-row:hover, .repo-row:focus-within { border-color: var(--line-hover); }
-.repo-info { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
+.repo-row:hover, .repo-row:focus-within { border-color: var(--line-hover); background: var(--surface-hover); }
+.repo-info { display: grid; flex: 1 1 230px; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .repo-info h2 { margin: 0; font-size: 16px; }
 .repo-title { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .repo-link { display: grid; flex: none; padding: 3px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
@@ -399,16 +414,17 @@ async function toggle(repo: RepoConfig) {
 .repo-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; padding: 0 2px; border-radius: 4px; text-align: start; background: transparent; font-weight: 600; }
 .repo-name svg { flex: none; color: var(--accent); }
 .repo-name:hover { color: var(--accent); }
-.repo-info p { margin: 4px 0 0; font-size: .9rem; }
-.repo-path { color: var(--muted); }
-.repo-badges, .repo-checks { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 6px; }
+.repo-info p { margin: 0; font-size: .9rem; }
+.repo-path { color: var(--muted); font-family: 'Cascadia Mono', Consolas, monospace; font-size: .82rem; }
+.repo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 2px; }
+.repo-badges, .repo-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
 .repo-checks { color: var(--muted); font-size: .85rem; }
 .repo-checks time { color: #d7e3f1; }
 .repo-commit { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .repo-commit svg { flex: none; align-self: center; color: var(--muted); }
 .repo-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--link); }
 .repo-commit time { flex: none; color: var(--muted); font-size: .85rem; }
-.repo-error { color: #f2d6a0; font-size: .85rem; }
+.repo-error { margin-top: 4px; color: #f2d6a0; font-size: .85rem; }
 .repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: #f2d6a0; }
 .repo-pr-warning svg { flex: none; }
 .repo-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }

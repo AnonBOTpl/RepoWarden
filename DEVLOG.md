@@ -125,3 +125,14 @@ Lokalny commit: `e4605a5`.
 
 - Ikona obok nazwy repozytorium otwiera `https://github.com/owner/repo` tą samą komendą `open_external_link`; błąd pokazuje `error.open_link`.
 - Weryfikacja: build debug (`npm run tauri -- build --debug --no-bundle`) z `test:i18n`, `vue-tsc` i Vite; testy jednostkowe Rusta pominięte na prośbę użytkownika.
+
+## 2026-11-30 — Wygląd zgodny z mockupem (bez nowych funkcji)
+
+- Motyw przeszedł na ciemniejszą, bardziej płaską paletę z mockupu: tło `#0e1116`, karta `#161b22`, pole `#10161d`, obramowanie `#38414f` i tekst pomocniczy `#9aa4b2`. Obramowanie dobrano pod 1,72:1 wobec karty (mockupowe `#262d38` dawało 1,38:1), a `--muted` pod 6,87:1 — paleta jest ciemniejsza, ale nie kosztem czytelności.
+- Paski przewijania są globalnie cienkie: przezroczysty tor, przyciemniony uchwyt `#2d3440` (jaśniejszy tylko przy najechaniu) i 3 px przezroczystego obramowania, więc uchwyt jest węższy niż obszar kliknięcia.
+- Wiersz repozytorium ma układ czterech linii jak w mockupie: nazwa z linkiem, ścieżka w foncie monospace, ostatni commit, a pod nim badge priorytetu i statusu razem z czasami sprawdzeń w jednej linii. Nad tytułem listy pojawił się licznik pasujących repozytoriów, a pasek wyszukiwania i sortowania dostał dolną linię oddzielającą.
+- Dziennik synchronizacji ma licznik wpisów przy tytule, a rozwinięta lista jest osadzona na tle strony.
+- Animacja synchronizacji jest teraz jak w mockupie: kropka statusu pulsuje rozchodzącym się pierścieniem (`box-shadow`), a ikona „Synchronizuj wszystko” obraca się, dopóki trwa synchronizacja. Obie animacje są wyłączone przy `prefers-reduced-motion`.
+- Nie dodawano Tailwinda ani nowych funkcji. Świadomie pominięto pigułki filtrów, pasek akcji w szczegółach i przestawienie modala — czekają na decyzję po ocenie wyglądu.
+- Ustalenie dotyczące zachowania: `sync_now` z `repoId` zawęża listę do jednego repozytorium (`run_now` → `repos = vec![repo]`), więc przycisk w wierszu synchronizuje tylko to repo. Blokowanie pozostałych przycisków to wyłącznie globalna flaga `syncPending` w `App.vue`, nie zachowanie backendu.
+- Weryfikacja: `cargo check` oraz `npm run tauri -- build --debug --no-bundle` z `test:i18n`, `vue-tsc` i Vite. Wyglądu nie oglądałem w uruchomionej aplikacji — ocena wzrokowa po stronie użytkownika.

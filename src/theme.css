@@ -2,21 +2,34 @@
   color-scheme: dark;
   font-family: 'Segoe UI', system-ui, sans-serif;
   font-size: 14px;
-  color: #edf0f2;
-  background: #151619;
-  --surface: #2b323c;
-  --surface-hover: #353d49;
-  --field: #22272f;
-  --line: #4d5764;
-  --line-hover: #6d7887;
-  --muted: #afb4bd;
-  --accent: #a4d7c0;
+  color: #e6edf3;
+  background: var(--page);
+  --page: #0e1116;
+  --surface: #161b22;
+  --surface-hover: #1b222c;
+  --field: #10161d;
+  --line: #38414f;
+  --line-hover: #4d596b;
+  --muted: #9aa4b2;
+  --accent: #9bd5b4;
   --link: #9cc4ee;
   --workspace-width: 1200px;
 }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
+
+/* Slim scrollbars: a low-contrast thumb inset inside a wider hit area. */
+* { scrollbar-width: thin; scrollbar-color: #2d3440 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 9999px;
+  background: #2d3440 padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: #3d4757 padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
 button, input { font: inherit; }
 button { color: inherit; }
 button:not(:disabled) { cursor: pointer; }
@@ -66,9 +79,9 @@ button:not(:disabled) { cursor: pointer; }
   border: 0;
   background: transparent;
 }
-.window-button:not(:disabled):hover { background: #303239; }
+.window-button:not(:disabled):hover { background: #232b36; }
 .close-button:not(:disabled):hover { background: #9b2e3b; }
-.settings-button[aria-pressed='true'] { color: var(--accent); background: #292d30; }
+.settings-button[aria-pressed='true'] { color: var(--accent); background: #232b36; }
 .status[data-status='error'] .status-dot { background: #ffb6b9; }
 .status[data-status='offline'] .status-dot, .status[data-status='rate_limited'] .status-dot { background: #f2d6a0; }
 
@@ -123,7 +136,7 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 .dialog-actions button { min-height: 36px; padding: 7px 10px; border: 1px solid transparent; border-radius: 7px; }
 .dialog-actions button:disabled { opacity: 0.6; }
 .dialog-actions .text-button { background: transparent; color: var(--muted); }
-.dialog-actions .text-button:not(:disabled):hover { background: #303239; }
+.dialog-actions .text-button:not(:disabled):hover { background: var(--surface-hover); }
 .dialog-actions .secondary-button { border-color: var(--line); background: var(--field); }
 .dialog-actions .secondary-button:not(:disabled):hover { background: var(--surface-hover); }
 .dialog-actions .primary-button { background: var(--accent); color: #14241d; font-weight: 600; }
@@ -195,17 +208,21 @@ p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 }
 :is(.repo-primary, .settings-card .settings-primary):not(:disabled):hover { background: #b8e6d1; }
 :is(.repo-button, .repo-form fieldset button, .settings-card button):not(:disabled):active { border-color: var(--accent); }
-.status[data-status='syncing'] .status-dot { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .window-button, .dialog-actions button, .repo-button, .repo-form fieldset button, .settings-card button {
     transition: background-color 110ms ease, border-color 110ms ease;
   }
   .repos-view, .details-view, .settings-view, .close-dialog[open] { animation: view-in 160ms ease-out; }
-  .status[data-status='syncing'] .status-dot { animation: sync-pulse 1.5s ease-in-out infinite alternate; }
+  .status[data-status='syncing'] .status-dot { animation: status-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  .sync-spin { animation: sync-spin 900ms linear infinite; }
   @keyframes view-in {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes sync-pulse { to { opacity: .48; } }
+  @keyframes status-ping {
+    0% { box-shadow: 0 0 0 0 rgb(155 213 180 / 55%); }
+    70%, 100% { box-shadow: 0 0 0 6px rgb(155 213 180 / 0%); }
+  }
+  @keyframes sync-spin { to { transform: rotate(1turn); } }
 }

@@ -17,6 +17,7 @@ function levelLabel(level: string) {
     <summary>
       <ChevronRight class="log-chevron" :size="16" aria-hidden="true" />
       <span id="sync-log-title">{{ t('sync.log_title') }}</span>
+      <span class="log-count">{{ props.entries.length }}</span>
       <span v-if="props.entries[0]" class="log-preview" :data-level="props.entries[0].level">
         {{ props.entries[0].repoName ? `${props.entries[0].repoName}: ` : '' }}{{ t(props.entries[0]) }}
       </span>
@@ -44,9 +45,10 @@ summary:hover { background: var(--surface-hover); }
 summary::-webkit-details-marker { display: none; }
 .log-chevron { flex: none; color: var(--muted); }
 .sync-log[open] .log-chevron { transform: rotate(90deg); }
+.log-count { padding: 0 6px; border-radius: 5px; background: var(--field); color: var(--muted); font-size: .75rem; font-weight: 600; }
 .log-preview { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .85rem; font-weight: 400; }
 .sync-log[open] .log-preview { display: none; }
-.log-scroll { max-height: min(180px, 20vh); padding: 0 12px; overflow: auto; }
+.log-scroll { max-height: min(180px, 20vh); padding: 0 12px; overflow: auto; border-radius: 0 0 8px 8px; background: var(--page); }
 .log-empty { margin: 0; padding: 2px 12px 12px; }
 @media (prefers-reduced-motion: no-preference) {
   summary { transition: background-color 110ms ease; }
