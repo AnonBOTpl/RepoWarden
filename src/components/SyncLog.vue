@@ -1,9 +1,22 @@
 <script setup lang="ts">
 import { ChevronRight } from 'lucide-vue-next'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { formatDate, t } from '../i18n'
 import type { SyncLogEntry } from '../sync'
 
 const props = defineProps<{ entries: SyncLogEntry[] }>()
+const flash = ref(false)
+const newest = computed(() => props.entries[0]?.sequence)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(newest, (value, previous) => {
+  if (value === undefined || (previous !== undefined && value <= previous)) return
+  flash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => { flash.value = false }, 1200)
+})
+
+onUnmounted(() => clearTimeout(flashTimer))
 
 function levelLabel(level: string) {
   if (level === 'error') return 'sync.log_error'
@@ -25,7 +38,7 @@ function levelLabel(level: string) {
     <p v-if="!props.entries.length" class="log-empty">{{ t('sync.log_empty') }}</p>
     <div v-else class="log-scroll" role="region" aria-labelledby="sync-log-title" tabindex="0">
       <ol>
-        <li v-for="entry in props.entries" :key="entry.sequence">
+        <li v-for="(entry, index) in props.entries" :key="entry.sequence" :class="{ 'log-new': flash && index === 0 }">
           <div class="log-meta">
             <time :datetime="entry.at">{{ formatDate(new Date(entry.at)) }}</time>
             <span :data-level="entry.level">{{ t(levelLabel(entry.level)) }}</span>
@@ -54,6 +67,11 @@ summary::-webkit-details-marker { display: none; }
   summary { transition: background-color 110ms ease; }
   .log-chevron { transition: transform 150ms ease-out; }
   .sync-log[open] .log-scroll, .sync-log[open] .log-empty { animation: view-in 150ms ease-out; }
+  li.log-new { animation: log-flash 1.2s ease-out; }
+  @keyframes log-flash {
+    from { background: rgb(155 213 180 / 14%); }
+    to { background: transparent; }
+  }
 }
 ol { margin: 0; padding: 0; list-style: none; }
 li { padding: 8px 0; overflow-wrap: anywhere; }

@@ -153,3 +153,13 @@ Lokalny commit: `e4605a5`.
 - Ustawienia mają nagłówek oddzielony linią, jak lista repozytoriów, więc oba widoki wyglądają jak jedna aplikacja.
 - Modal repozytorium: tryb „Klonuj / Tylko obserwuj” przeniesiony na górę jako przełącznik, gałęzie i powiadomienia są obramowanymi sekcjami, a pasek akcji jest przyklejony do dołu okna. Sekcja „Zaawansowane” zniknęła, bo nie zostało w niej żadne pole; podpowiedź o przejściu na obserwację pokazuje się pod przełącznikiem.
 - Weryfikacja: `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite, Rust).
+
+## 2026-11-30 — Stan synchronizacji per repozytorium, postęp i animacje
+
+- Scheduler prowadzi listę identyfikatorów zadań aktualnie uruchomionych (`Queue::running`), wystawia ją komendą `get_syncing_repos` i emituje zdarzenie `app://syncing-repos` przy każdej zmianie. Lista jest sortowana i deduplikowana, więc payload jest stabilny.
+- Lista repozytoriów blokuje teraz tylko wiersz, który faktycznie się synchronizuje, i podświetla go pulsującym obramowaniem. Przycisk „Synchronizuj wszystko” nadal korzysta z globalnego `syncPending`. Szczegóły dostają informację o synchronizacji swojego repozytorium, a nie całej aplikacji.
+- `run_now` emituje `app://sync-progress { done, total }` przed startem i po każdym zakończonym repozytorium. Przycisk zbiorczy pokazuje „Synchronizuję 2/5…” zamiast samego obracającego się kółka; postęp znika po zakończeniu wywołania.
+- Filtr stanu i sortowanie są zapamiętywane w `localStorage` pod kluczem `repowarden.repos-view`; odczyt waliduje wartości, a błąd zapisu nie przerywa filtrowania.
+- Sortowanie „Ostatni commit” używa teraz daty ostatniego commita, a `lastActivityAt` jest tylko fallbackiem — wcześniej etykieta nie zgadzała się z danymi.
+- Animacje: wiersze wchodzą łagodnie przy zmianie filtra (`TransitionGroup`), nowy wpis w dzienniku rozjaśnia się na 1,2 s, pigułki filtrów mają przejście koloru. Wszystko poza `prefers-reduced-motion`, gdzie pulsowanie wiersza zastępuje statyczne obramowanie.
+- Weryfikacja: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` (72 testy), `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite). Zachowania w działającej aplikacji nie obserwowałem — ocena po stronie użytkownika.

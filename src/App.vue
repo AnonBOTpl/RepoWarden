@@ -19,6 +19,8 @@ const closeDialog = ref<InstanceType<typeof CloseDialog> | null>(null)
 const warning = ref<Message | null>(null)
 const storageWarnings = ref<Message[]>([])
 const status = ref<SyncStatus>({ status: 'idle' })
+const syncingIds = ref<string[]>([])
+const syncProgress = ref<{ done: number; total: number } | null>(null)
 const syncNotice = computed(() => {
   if (status.value.status === 'offline') return t('sync.offline_resume')
   if (status.value.status !== 'rate_limited') return null
@@ -79,6 +81,7 @@ async function sync(repo: RepoConfig | null) {
     })
   } finally {
     syncPending.value = false
+    syncProgress.value = null
   }
 }
 
@@ -94,8 +97,15 @@ onMounted(async () => {
       statusReceived = true
       status.value = payload
     }))
+    unlisten.push(await listen<string[]>('app://syncing-repos', ({ payload }) => {
+      syncingIds.value = payload
+    }))
+    unlisten.push(await listen<{ done: number; total: number }>('app://sync-progress', ({ payload }) => {
+      syncProgress.value = payload
+    }))
     const initialStatus = await invoke<SyncStatus>('get_sync_status')
     if (!statusReceived) status.value = initialStatus
+    syncingIds.value = await invoke<string[]>('get_syncing_repos')
     applyLanguage(await invoke<Language>('get_language'))
     const stateWarning = await invoke<Message | null>('get_sync_state_warning')
     const eventsWarning = await invoke<Message | null>('get_events_warning')
@@ -146,6 +156,8 @@ onUnmounted(() => unlisten.forEach((stop) => stop()))
       <RepositoriesView
         v-else-if="ready"
         :syncing="syncPending"
+        :syncing-ids="syncingIds"
+        :progress="syncProgress"
         @busy-change="repositoriesBusy = $event"
         @sync="sync"
       />

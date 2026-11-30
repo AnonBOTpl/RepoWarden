@@ -11,7 +11,7 @@ import RepositoryDetails from './RepositoryDetails.vue'
 import RepositoryEditor from './RepositoryEditor.vue'
 import RepositoryRemoval from './RepositoryRemoval.vue'
 
-const props = defineProps<{ syncing: boolean }>()
+const props = defineProps<{ syncing: boolean; syncingIds: string[]; progress: { done: number; total: number } | null }>()
 const emit = defineEmits<{ busyChange: [busy: boolean]; sync: [repo: RepoConfig | null] }>()
 const pageSize = 20
 const title = ref<HTMLElement | null>(null)
@@ -22,10 +22,30 @@ const loading = ref(true)
 const loadError = ref<Message | null>(null)
 const actionError = ref<Message | null>(null)
 const toggling = ref(false)
-const query = ref('')
-const stateFilter = ref<'all' | 'high' | 'enabled' | 'paused'>('all')
 const filters = ['all', 'high', 'enabled', 'paused'] as const
-const order = ref<'name' | 'priority' | 'activity'>('name')
+type StateFilter = typeof filters[number]
+type SortOrder = 'name' | 'priority' | 'activity'
+const viewKey = 'repowarden.repos-view'
+
+function storedView(): { stateFilter?: StateFilter; order?: SortOrder } {
+  try {
+    const raw = localStorage.getItem(viewKey)
+    const value: unknown = raw ? JSON.parse(raw) : null
+    if (!value || typeof value !== 'object') return {}
+    const { stateFilter, order } = value as Record<string, unknown>
+    return {
+      stateFilter: filters.includes(stateFilter as StateFilter) ? stateFilter as StateFilter : undefined,
+      order: order === 'name' || order === 'priority' || order === 'activity' ? order : undefined,
+    }
+  } catch {
+    return {}
+  }
+}
+
+const savedView = storedView()
+const query = ref('')
+const stateFilter = ref<StateFilter>(savedView.stateFilter ?? 'all')
+const order = ref<SortOrder>(savedView.order ?? 'name')
 const page = ref(1)
 const details = shallowRef<RepoConfig | null>(null)
 const openMenu = ref<string | null>(null)
@@ -40,7 +60,7 @@ let disposed = false
 
 const hasSyncTargets = computed(() => repositories.value?.some(repo => repo.enabled) ?? false)
 const activityTimes = computed(() => new Map(Object.entries(activity.value).map(([id, state]) => [
-  id, Date.parse(state.lastActivityAt ?? ''),
+  id, Date.parse(state.lastCommit?.at ?? state.lastActivityAt ?? ''),
 ] as const).filter(([, time]) => Number.isFinite(time))))
 
 function compareActivity(a: RepoConfig, b: RepoConfig) {
@@ -71,6 +91,13 @@ const visible = computed(() => matching.value.slice((page.value - 1) * pageSize,
 watch([query, order, stateFilter], () => { page.value = 1 })
 watch(pageCount, (count) => { page.value = Math.min(page.value, count) })
 watch([query, order, stateFilter, page], () => closeMenu())
+watch([stateFilter, order], () => {
+  try {
+    localStorage.setItem(viewKey, JSON.stringify({ stateFilter: stateFilter.value, order: order.value }))
+  } catch {
+    // A blocked storage must not break filtering; the view just is not remembered.
+  }
+})
 
 function commitOf(repoId: string) {
   return activity.value[repoId]?.lastCommit ?? null
@@ -254,7 +281,7 @@ async function toggle(repo: RepoConfig) {
   <RepositoryDetails
     v-if="details"
     :repository="details"
-    :syncing="props.syncing"
+    :syncing="props.syncingIds.includes(details.id)"
     @back="closeDetails"
     @sync="emit('sync', details)"
   />
@@ -269,7 +296,7 @@ async function toggle(repo: RepoConfig) {
       </div>
       <div class="repo-inline-actions">
         <button type="button" class="repo-button" :disabled="!hasSyncTargets || toggling || props.syncing" @click="emit('sync', null)">
-          <RefreshCw :size="16" :class="{ 'sync-spin': props.syncing }" aria-hidden="true" />{{ t('sync.all') }}
+          <RefreshCw :size="16" :class="{ 'sync-spin': props.syncing }" aria-hidden="true" />{{ props.progress && props.progress.total > 1 ? t('sync.progress', props.progress) : t('sync.all') }}
         </button>
         <button type="button" class="repo-button repo-primary" :disabled="!repositories || toggling" @click="modal = { kind: 'editor', repo: null }">
           <Plus :size="18" aria-hidden="true" />{{ t('repos.add') }}
@@ -314,8 +341,13 @@ async function toggle(repo: RepoConfig) {
         <p>{{ t('repos.empty') }}</p>
       </div>
       <p v-else-if="!visible.length" role="status">{{ t('repos.no_results') }}</p>
-      <ul v-else class="repo-list">
-        <li v-for="repo in visible" :key="repo.id" class="repo-row">
+      <TransitionGroup v-else tag="ul" name="repo" class="repo-list">
+        <li
+          v-for="repo in visible"
+          :key="repo.id"
+          class="repo-row"
+          :class="{ 'is-syncing': props.syncingIds.includes(repo.id) }"
+        >
           <div class="repo-info">
             <h2 class="repo-title">
               <button type="button" class="repo-name" :aria-label="t('details.open_named', { name: repositoryName(repo) })" @click="openDetails(repo, $event)">
@@ -367,7 +399,7 @@ async function toggle(repo: RepoConfig) {
               type="button"
               class="repo-button"
               :aria-label="t('sync.repo_named', { name: repositoryName(repo) })"
-              :disabled="toggling || props.syncing"
+              :disabled="toggling || props.syncingIds.includes(repo.id)"
               @click="syncRepo(repo)"
             >{{ t('sync.repo') }}</button>
             <div class="row-menu">
@@ -395,7 +427,7 @@ async function toggle(repo: RepoConfig) {
             </div>
           </div>
         </li>
-      </ul>
+      </TransitionGroup>
       <nav v-if="pageCount > 1" class="repo-pagination" :aria-label="t('repos.pages')">
         <button type="button" class="repo-button" :disabled="page === 1" @click="page--">{{ t('repos.previous') }}</button>
         <p role="status">{{ t('repos.page', { page, total: pageCount }) }}</p>
@@ -480,8 +512,19 @@ async function toggle(repo: RepoConfig) {
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
 .repo-pagination { justify-content: flex-end; margin-top: 14px; }
 .repo-pagination p { margin: 0; }
+.repo-enter-from { opacity: 0; transform: translateY(-4px); }
+.repo-enter-active { transition: opacity 120ms ease, transform 120ms ease; }
+
 @media (prefers-reduced-motion: no-preference) {
-  .repo-row { transition: border-color 110ms ease; }
+  .repo-row { transition: border-color 110ms ease, background-color 110ms ease; }
   .repo-name { transition: color 110ms ease; }
+  .repo-pill { transition: background-color 120ms ease, color 120ms ease; }
+  .repo-row.is-syncing { animation: row-pulse 1.8s ease-in-out infinite; }
+  @keyframes row-pulse {
+    50% { border-color: var(--accent); box-shadow: 0 0 0 1px rgb(155 213 180 / 30%); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .repo-row.is-syncing { border-color: var(--accent); }
 }
 </style>

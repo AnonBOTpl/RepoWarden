@@ -14,7 +14,7 @@ mod scheduler;
 mod sync;
 mod sync_state;
 
-use scheduler::get_sync_status;
+use scheduler::{get_sync_status, get_syncing_repos};
 use sync::{get_sync_activity, sync_now};
 use sync_state::SyncState;
 
@@ -355,6 +355,7 @@ fn main() {
             sync_now,
             get_sync_activity,
             get_sync_status,
+            get_syncing_repos,
             get_sync_state_warning,
             events::get_events,
             events::get_events_warning,

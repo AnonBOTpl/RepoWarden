@@ -28,6 +28,12 @@ const BUSY: &str = "error.repo_busy";
 type Outcome = Result<(), Message>;
 type Reply = oneshot::Sender<Outcome>;
 
+#[derive(Clone, Copy, Serialize)]
+struct SyncProgress {
+    done: usize,
+    total: usize,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum GlobalSyncStatus {
@@ -46,6 +52,7 @@ pub struct Scheduler {
     requests: mpsc::UnboundedSender<Vec<Job>>,
     inbox: Mutex<Option<mpsc::UnboundedReceiver<Vec<Job>>>>,
     status: Mutex<GlobalSyncStatus>,
+    syncing: Mutex<Vec<String>>,
 }
 
 impl Default for Scheduler {
@@ -55,6 +62,7 @@ impl Default for Scheduler {
             requests,
             inbox: Mutex::new(Some(inbox)),
             status: Mutex::default(),
+            syncing: Mutex::default(),
         }
     }
 }
@@ -62,6 +70,11 @@ impl Default for Scheduler {
 #[tauri::command]
 pub fn get_sync_status(scheduler: State<'_, Scheduler>) -> GlobalSyncStatus {
     *scheduler.status.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn get_syncing_repos(scheduler: State<'_, Scheduler>) -> Vec<String> {
+    scheduler.syncing.lock().unwrap().clone()
 }
 
 pub fn start(app: AppHandle) {
@@ -100,6 +113,8 @@ pub async fn run_now(app: &AppHandle, id: Option<&str>) -> Result<(), Message> {
             )
         })
         .unzip();
+    let total = jobs.len();
+    let _ = app.emit("app://sync-progress", SyncProgress { done: 0, total });
     app.state::<Scheduler>()
         .requests
         .send(jobs)
@@ -107,10 +122,17 @@ pub async fn run_now(app: &AppHandle, id: Option<&str>) -> Result<(), Message> {
 
     let single = replies.len() == 1;
     let mut outcome = Ok(());
-    for reply in replies {
+    for (index, reply) in replies.into_iter().enumerate() {
         if let Err(error) = reply.await.unwrap_or_else(|_| Err(FAILED.into())) {
             outcome = Err(if single { error } else { FAILED.into() });
         }
+        let _ = app.emit(
+            "app://sync-progress",
+            SyncProgress {
+                done: index + 1,
+                total,
+            },
+        );
     }
     outcome
 }
@@ -360,6 +382,19 @@ async fn drive(app: AppHandle, mut inbox: mpsc::UnboundedReceiver<Vec<Job>>) {
         };
         if changed {
             let _ = app.emit("app://sync-status", status);
+        }
+        let syncing = {
+            let mut ids: Vec<String> = queue.running.values().map(|job| job.id.clone()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
+        {
+            let mut current = scheduler.syncing.lock().unwrap();
+            if *current != syncing {
+                *current = syncing;
+                let _ = app.emit("app://syncing-repos", current.clone());
+            }
         }
 
         tokio::select! {
