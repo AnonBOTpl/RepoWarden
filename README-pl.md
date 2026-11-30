@@ -28,7 +28,7 @@ Budowanie ze źródeł wymaga dodatkowo Node.js i Rusta — patrz [Budowanie ze 
 
 ## Instalacja
 
-Uruchom instalator NSIS:
+Pobierz instalator z [najnowszego wydania](https://github.com/AnonBOTpl/RepoWarden/releases/latest) (`RepoWarden_0.1.0_x64-setup.exe`) albo użyj pliku z lokalnego builda:
 
 ```
 src-tauri/target/release/bundle/nsis/RepoWarden_0.1.0_x64-setup.exe
@@ -136,7 +136,6 @@ src-tauri/src/     backend Rusta: komendy Tauri, synchronizacja, harmonogram, Gi
 src-tauri/icons/   ikony wspólne dla paska tytułu, zasobnika i instalatora
 locales/           katalogi tłumaczeń pl.json i en.json
 docs/              dodatkowa dokumentacja (dodawanie języka)
-PLAN.md SPEC.md DEVLOG.md AGENTS.md
 ```
 
 ```bash
@@ -160,10 +159,7 @@ Przydatne komendy:
 
 ## Dokumentacja projektu
 
-- [`PLAN.md`](PLAN.md) — wymagania produktu, zasady projektowe i etapy wdrożenia.
-- [`SPEC.md`](SPEC.md) — kontrakty techniczne: komendy, zdarzenia, formaty plików, algorytm synchronizacji, harmonogram.
-- [`DEVLOG.md`](DEVLOG.md) — chronologiczny dziennik decyzji i poprawek.
-- [`AGENTS.md`](AGENTS.md) — zasady pracy dla kontrybutorów i agentów kodujących.
+Wewnętrzne dokumenty robocze (`PLAN.md`, `SPEC.md`, `DEVLOG.md`, `AGENTS.md`) pozostają wyłącznie w lokalnej kopii i nie są publikowane. [`docs/ADDING_LANGUAGE.md`](docs/ADDING_LANGUAGE.md) opisuje dodawanie nowego języka.
 
 ## Ograniczenia
 

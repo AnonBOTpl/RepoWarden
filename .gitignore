@@ -22,3 +22,9 @@ state.json
 events.json
 Thumbs.db
 desktop.ini
+
+# Internal working documents, kept local only
+AGENTS.md
+DEVLOG.md
+PLAN.md
+SPEC.md

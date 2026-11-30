@@ -28,7 +28,7 @@ Building from source additionally needs Node.js and Rust — see [Building from 
 
 ## Installation
 
-Run the NSIS installer:
+Download the installer from the [latest release](https://github.com/AnonBOTpl/RepoWarden/releases/latest) (`RepoWarden_0.1.0_x64-setup.exe`), or use the file produced by a local build:
 
 ```
 src-tauri/target/release/bundle/nsis/RepoWarden_0.1.0_x64-setup.exe
@@ -136,7 +136,6 @@ src-tauri/src/     Rust backend: Tauri commands, sync, scheduler, GitHub auth
 src-tauri/icons/   app icons shared by the title bar, tray and installer
 locales/           pl.json and en.json message catalogs
 docs/              additional documentation (adding a language)
-PLAN.md SPEC.md DEVLOG.md AGENTS.md
 ```
 
 ```bash
@@ -160,10 +159,7 @@ Useful commands:
 
 ## Project documentation
 
-- [`PLAN.md`](PLAN.md) — product requirements, design rules and implementation stages.
-- [`SPEC.md`](SPEC.md) — technical contracts: commands, events, file formats, sync algorithm, scheduling.
-- [`DEVLOG.md`](DEVLOG.md) — chronological log of decisions and fixes.
-- [`AGENTS.md`](AGENTS.md) — working rules for contributors and coding agents.
+Internal planning and working documents (`PLAN.md`, `SPEC.md`, `DEVLOG.md`, `AGENTS.md`) are kept in the local working copy only and are not published. [`docs/ADDING_LANGUAGE.md`](docs/ADDING_LANGUAGE.md) explains how to add a locale.
 
 ## Limitations
 
