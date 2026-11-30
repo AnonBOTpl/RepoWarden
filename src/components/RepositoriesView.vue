@@ -325,7 +325,7 @@ async function toggle(repo: RepoConfig) {
                 <ExternalLink :size="15" aria-hidden="true" />
               </button>
             </h2>
-            <p class="repo-path">{{ repo.localPath ?? t('repos.mode_watch') }}</p>
+            <p class="repo-path" :title="repo.localPath ?? t('repos.mode_watch')">{{ repo.localPath ?? t('repos.mode_watch') }}</p>
             <p v-if="commitOf(repo.id)" class="repo-commit" :title="commitOf(repo.id)?.subject ?? t('repos.last_commit')">
               <GitCommitHorizontal :size="14" aria-hidden="true" />
               <button
@@ -444,7 +444,7 @@ async function toggle(repo: RepoConfig) {
 .repo-name svg { flex: none; color: var(--accent); }
 .repo-name:hover { color: var(--accent); }
 .repo-info p { margin: 0; font-size: .9rem; }
-.repo-path { color: var(--muted); font-family: 'Cascadia Mono', Consolas, monospace; font-size: .82rem; }
+.repo-path { min-width: 0; overflow: hidden; color: var(--muted); font-family: 'Cascadia Mono', Consolas, monospace; font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
 .repo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 2px; }
 .repo-badges, .repo-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
 .repo-checks { color: var(--muted); font-size: .85rem; }
@@ -453,8 +453,8 @@ async function toggle(repo: RepoConfig) {
 .repo-commit svg { flex: none; align-self: center; color: var(--muted); }
 .repo-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--link); }
 .repo-commit time { flex: none; color: var(--muted); font-size: .85rem; }
-.repo-error { margin-top: 4px; color: #f2d6a0; font-size: .85rem; }
-.repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: #f2d6a0; }
+.repo-error { margin-top: 4px; color: var(--warning); font-size: .85rem; }
+.repo-info .repo-pr-warning { display: flex; align-items: baseline; gap: 6px; color: var(--warning); }
 .repo-pr-warning svg { flex: none; }
 .repo-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
 .icon-button { padding: 7px 9px; }
@@ -476,7 +476,7 @@ async function toggle(repo: RepoConfig) {
 .row-menu-list button { width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; text-align: start; background: transparent; color: inherit; font: inherit; }
 .row-menu-list button:not(:disabled):hover, .row-menu-list button:focus-visible { background: var(--field); }
 .row-menu-list button:disabled { opacity: .6; }
-.row-menu-list .danger { color: #ffb6c1; }
+.row-menu-list .danger { color: var(--danger); }
 .repos-empty { margin-top: 20px; padding: 36px 16px; text-align: center; }
 .repo-pagination { justify-content: flex-end; margin-top: 14px; }
 .repo-pagination p { margin: 0; }

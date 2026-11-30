@@ -59,6 +59,6 @@ ol { margin: 0; padding: 0; list-style: none; }
 li { padding: 8px 0; overflow-wrap: anywhere; }
 li + li { border-top: 1px solid var(--line); }
 .log-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 2px; color: var(--muted); font-size: .85rem; }
-[data-level='error'] { color: #ffb6b9; }
-[data-level='warning'], [data-level='warn'] { color: #f2d6a0; }
+[data-level='error'] { color: var(--danger); }
+[data-level='warning'], [data-level='warn'] { color: var(--warning); }
 </style>

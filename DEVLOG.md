@@ -144,3 +144,12 @@ Lokalny commit: `e4605a5`.
 - `RepositoryDetails` przyjmuje teraz cały obiekt `RepoConfig` (`repository`) zamiast `repoId`/`repoName`, więc priorytet, stan i ścieżka są dostępne bez rozszerzania `get_repo_details`.
 - Nowe klucze i18n w PL i EN: `repos.matching`, `repos.filter`, `repos.filter_all|high|enabled|paused`, `details.actions`, `details.path`. Przeszedł `test:i18n`.
 - Weryfikacja: `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite, Rust). Wyglądu i kliknięć nie sprawdzałem w działającej aplikacji — ocena po stronie użytkownika.
+
+## 2026-11-30 — Dopracowanie wyglądu: sticky nagłówek, spójne kolory, modal
+
+- Nagłówek szczegółów jest przyklejony do góry przewijanego obszaru (`position: sticky`, tło strony), więc powrót i akcje zostają widoczne przy długiej liście commitów.
+- Ostrzeżenia i błędy korzystają z tokenów `--warning`, `--warning-bg`, `--warning-line`, `--danger` zamiast starych, brązowych wartości dobranych pod jaśniejszą kartę. Kolory czyta również dziennik synchronizacji i menu wiersza.
+- Długie ścieżki w wierszu są jednolinijkowe z wielokropkiem i pełną wartością w podpowiedzi, zamiast łamać się w środku wyrazu.
+- Ustawienia mają nagłówek oddzielony linią, jak lista repozytoriów, więc oba widoki wyglądają jak jedna aplikacja.
+- Modal repozytorium: tryb „Klonuj / Tylko obserwuj” przeniesiony na górę jako przełącznik, gałęzie i powiadomienia są obramowanymi sekcjami, a pasek akcji jest przyklejony do dołu okna. Sekcja „Zaawansowane” zniknęła, bo nie zostało w niej żadne pole; podpowiedź o przejściu na obserwację pokazuje się pod przełącznikiem.
+- Weryfikacja: `npm run tauri -- build --debug --no-bundle` (`test:i18n`, `vue-tsc`, Vite, Rust).

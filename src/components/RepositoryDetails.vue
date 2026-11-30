@@ -170,7 +170,16 @@ onUnmounted(() => {
 <style scoped>
 .details-view { width: min(100%, var(--workspace-width)); min-width: 0; justify-self: center; margin: 20px 0 28px; overflow-wrap: anywhere; }
 .details-view header, .details-meta, .pull-filter { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
-.details-view header { justify-content: space-between; align-items: flex-start; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.details-view header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
 .details-heading { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .details-title-block { min-width: 0; }
 .details-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

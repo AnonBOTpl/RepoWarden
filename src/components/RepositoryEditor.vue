@@ -10,10 +10,10 @@ import RepositoryBranches from './RepositoryBranches.vue'
 const props = defineProps<{ repository: RepoConfig | null; defaultUpdateMode: UpdateMode }>()
 const emit = defineEmits<{ close: []; saved: [repo: RepoConfig] }>()
 const initial = props.repository
+const modes = ['clone', 'watch'] as const
 const draft = ref(repositoryDraft(initial, props.defaultUpdateMode))
 const dialog = ref<HTMLDialogElement | null>(null)
 const cancelButton = ref<HTMLButtonElement | null>(null)
-const advanced = ref<HTMLDetailsElement | null>(null)
 const urlField = ref<HTMLInputElement | null>(null)
 const pathField = ref<HTMLInputElement | null>(null)
 const error = ref<Message | null>(null)
@@ -53,8 +53,6 @@ watch([() => draft.value.url, () => draft.value.mode, pathOverridden], async ([r
 
 onMounted(() => {
   dialog.value?.showModal()
-  // Native details starts collapsed except when editing an existing watch repository.
-  if (advanced.value && initial?.mode === 'watch') advanced.value.open = true
   void listen<{ repoId: string; code: string }>('app://log-entry', ({ payload }) => {
     if (!progress.value || payload.repoId !== repoId) return
     if (payload.code === 'git.clone_started') progress.value = 'cloning'
@@ -180,6 +178,20 @@ async function cancelSave() {
     <h2 id="repo-editor-title">{{ t(initial ? 'repos.edit' : 'repos.add') }}</h2>
     <form class="repo-form" novalidate @submit.prevent="save">
       <fieldset class="repo-fields" :disabled="!!progress || !!folderTask || cancelling">
+        <div class="repo-mode">
+          <span class="repo-mode-label">{{ t('repos.mode') }}</span>
+          <div class="repo-mode-group" role="group" :aria-label="t('repos.mode')">
+            <button
+              v-for="mode in modes"
+              :key="mode"
+              type="button"
+              class="repo-mode-button"
+              :aria-pressed="draft.mode === mode"
+              @click="draft.mode = mode"
+            >{{ t(`repos.mode_${mode}`) }}</button>
+          </div>
+          <p v-if="initial?.mode === 'clone' && draft.mode === 'watch'" class="repo-mode-hint">{{ t('repos.switch_watch_hint') }}</p>
+        </div>
         <label>
           {{ t('repos.url') }}
           <input ref="urlField" v-model="draft.url" type="text" autocomplete="off" spellcheck="false" autofocus required />
@@ -246,17 +258,6 @@ async function cancelSave() {
           </label>
         </fieldset>
 
-        <details ref="advanced" class="repo-advanced">
-          <summary>{{ t('repos.advanced') }}</summary>
-          <label>
-            {{ t('repos.mode') }}
-            <select v-model="draft.mode">
-              <option value="clone">{{ t('repos.mode_clone') }}</option>
-              <option value="watch">{{ t('repos.mode_watch') }}</option>
-            </select>
-          </label>
-          <p v-if="initial?.mode === 'clone' && draft.mode === 'watch'">{{ t('repos.switch_watch_hint') }}</p>
-        </details>
       </fieldset>
 
       <p v-if="error" class="dialog-error" role="alert">{{ t(error) }}</p>
@@ -282,16 +283,29 @@ async function cancelSave() {
 
 <style scoped>
 .repo-editor { width: min(840px, calc(100vw - 32px)); padding: clamp(16px, 3vw, 24px); }
-.repo-fields { display: grid; gap: 12px; padding: 0; border: 0; }
+.repo-fields { display: grid; gap: 14px; padding: 0; border: 0; }
+.repo-fields > fieldset { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-hover); }
+.repo-fields > fieldset legend { padding: 0 6px; color: var(--muted); font-size: .82rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.repo-mode { display: grid; gap: 6px; }
+.repo-mode-label { color: var(--muted); font-size: .85rem; }
+.repo-mode-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--page); }
+.repo-mode-button { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .88rem; }
+.repo-mode-button:not(:disabled):hover { background: var(--surface-hover); color: #e6edf3; }
+.repo-mode-button[aria-pressed='true'] { background: var(--surface-hover); color: #e6edf3; font-weight: 600; }
+.repo-mode-hint { margin: 0; color: var(--warning); font-size: .85rem; }
+.repo-editor .dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * clamp(16px, 3vw, 24px));
+  margin-bottom: calc(-1 * clamp(16px, 3vw, 24px));
+  padding: 12px clamp(16px, 3vw, 24px);
+  background: var(--surface);
+}
 .repo-folder { display: grid; gap: 8px; }
 .repo-form p { margin: 0; }
 .repo-form > p { margin-top: 12px; }
 .repo-fields p { font-size: .92rem; }
-.repo-advanced summary { cursor: pointer; }
-.repo-advanced[open] > label { margin-top: 8px; }
-.repo-advanced[open] > p { margin-top: 6px; }
 .repo-form-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
 .repo-options { align-items: start; }
 .repo-options > div p { margin-top: 4px; }
-.repo-notifications { padding: 10px; }
+.repo-notifications { padding: 12px; }
 </style>
